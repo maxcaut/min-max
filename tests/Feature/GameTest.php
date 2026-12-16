@@ -27,6 +27,20 @@ class GameTest extends TestCase
         return $this->withSession(['player_'.$room->code => $player->token]);
     }
 
+    private function closeBettingRound(Room $room): void
+    {
+        for ($i = 0; $i < 20; $i++) {
+            $room->refresh();
+            if (($room->betting['phase'] ?? '') !== 'betting') {
+                return;
+            }
+            $actor = $room->players()->findOrFail($room->betting['actor']);
+            $this->login($room, $actor);
+            $this->postJson('/api/rooms/ABC123/bet', ['action' => 'check', 'expected_revision' => $room->revision])->assertOk();
+        }
+        $this->fail('Il giro di puntate non si chiude.');
+    }
+
     public function test_landing_and_room_creation(): void
     {
         $this->get('/')->assertOk()->assertSee('Raduna la compagnia.');
@@ -80,14 +94,21 @@ class GameTest extends TestCase
     {
         [$room,$p] = $this->setupRoom();
         $card = fn ($v, $s = 'denari') => ['value' => $v, 'suit' => $s];
-        $room->update(['status' => 'playing', 'board' => [$card(2), $card(2, 'coppe'), $card(11)], 'revealed' => 0]);
+        $this->login($room, $p[0]);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertOk();
+        $room->update(['board' => [$card(2), $card(2, 'coppe'), $card(11)]]);
+        $this->closeBettingRound($room);
         $p[0]->update(['hand' => [$card(2, 'spade'), $card(2, 'bastoni'), $card(11, 'spade')]]);
         $p[1]->update(['hand' => [$card(3), $card(4), $card(10)]]);
         $this->login($room, $p[0]);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertOk();
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('players.0.count', 1)->assertJsonPath('players.0.total', 13)->assertJsonCount(1, 'board');
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertStatus(409);
+        $this->closeBettingRound($room);
+        $this->login($room, $p[0]);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 1])->assertOk();
+        $this->closeBettingRound($room);
+        $this->login($room, $p[0]);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 2])->assertOk();
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'finished')->assertJsonPath('players.0.total', 15)->assertJsonPath('players.1.total', 32)->assertJsonPath('winners.bingo.0', $p[0]->id)->assertJsonCount(3, 'players.1.hand');
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reset'])->assertOk();
@@ -100,7 +121,7 @@ class GameTest extends TestCase
         $card = fn ($v) => ['value' => $v, 'suit' => 'coppe'];
         $room->update(['status' => 'finished', 'revealed' => 3, 'board' => [$card(2), $card(2), $card(3)]]);
         foreach ($p as $player) {
-            $player->update(['hand' => [$card(2), $card(3), $card(3)]]);
+            $player->update(['in_hand' => true, 'hand' => [$card(2), $card(3), $card(3)]]);
         }
         $this->login($room, $p[0]);
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('winners.bingo', [])->assertJsonCount(2, 'winners.min')->assertJsonCount(2, 'winners.max');
@@ -123,6 +144,6 @@ class GameTest extends TestCase
 
     public function test_invalid_name_rejected(): void
     {
-        $this->postJson('/api/rooms',['name' => ''])->assertUnprocessable();
+        $this->postJson('/api/rooms', ['name' => ''])->assertUnprocessable();
     }
 }

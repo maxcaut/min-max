@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Player;
 use App\Models\Room;
+use App\Services\BettingGame;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -49,71 +50,77 @@ class GameController extends Controller
         return $room->players()->where('token', $request->session()->get('player_'.$room->code, ''))->firstOrFail();
     }
 
-    public function state(Request $request, string $code)
+    public function state(Request $request, string $code, BettingGame $game)
     {
-        $room = Room::where('code', $code)->firstOrFail();
-        $me = $this->member($request, $room);
-        $board = $room->board ?? [];
-        $visible = array_slice($board, 0, $room->revealed);
-        $values = array_column($visible, 'value');
-        $base = array_sum($values);
-        $players = $room->players()->orderBy('id')->get()->map(function ($p) use ($room, $me, $values, $base, $board) {
-            $hand = $p->hand ?? [];
-            $remaining = array_values(array_filter($hand, fn ($c) => ! in_array($c['value'], $values, true)));
-            $a = array_column($hand, 'value');
-            $b = array_column($board, 'value');
-            sort($a);
-            sort($b);
-            $finished = $room->status === 'finished';
+        return DB::transaction(function () use ($request, $code, $game) {
+            // Read a consistent room/players snapshot so a concurrent new deal cannot leak hands.
+            $room = Room::where('code', $code)->lockForUpdate()->firstOrFail();
+            $me = $this->member($request, $room);
+            $seated = $room->players()->orderBy('id')->get();
+            $visible = array_slice($room->board ?? [], 0, $room->revealed);
+            $values = array_column($visible, 'value');
+            $showdown = $room->status === 'finished' && $room->revealed === 3;
+            $players = $seated->map(function ($p) use ($room, $me, $game, $values, $showdown) {
+                $hand = $p->hand ?? [];
+                $remaining = array_filter($hand, fn ($c) => ! in_array($c['value'], $values, true));
+                $canSee = $p->id === $me->id || ($showdown && $p->in_hand && ! $p->folded);
 
-            return ['id' => $p->id, 'name' => $p->name, 'host' => $p->is_host, 'count' => count($remaining), 'hand' => ($p->id === $me->id || $finished) ? $hand : null, 'total' => ($p->id === $me->id || $finished) ? $base + array_sum(array_column($remaining, 'value')) : null, 'bingo' => $finished && count($a) === 3 && $a === $b];
+                return [
+                    'id' => $p->id, 'name' => $p->name, 'host' => $p->is_host,
+                    'count' => count($remaining), 'hand' => $canSee ? $hand : null,
+                    'total' => $canSee && $p->in_hand ? $game->score($room, $p) : null,
+                    'bingo' => $showdown && $p->in_hand && ! $p->folded && $game->isBingo($room, $p),
+                    'chips' => $p->chips, 'committed' => $p->committed, 'round_bet' => $p->round_bet,
+                    'folded' => $p->folded, 'in_hand' => $p->in_hand,
+                    'all_in' => $room->status === 'playing' && $p->in_hand && ! $p->folded && $p->chips === 0,
+                ];
+            });
+            $eligible = $seated->filter(fn ($p) => $p->in_hand && ! $p->folded);
+            $winners = $showdown ? $game->winners($room, $eligible) : null;
+
+            return response()->json([
+                'code' => $code, 'status' => $room->status, 'me' => $me->id,
+                'board' => $visible, 'revealed' => $room->revealed, 'players' => $players,
+                'winners' => $winners, 'hand_number' => $room->hand_number, 'revision' => $room->revision,
+                'betting' => $game->publicBetting($room, $me, $seated),
+            ])->header('Cache-Control', 'no-store, private');
         });
-        $winners = null;
-        if ($room->status === 'finished') {
-            $bingo = $players->where('bingo', true)->pluck('id')->values();
-            $winners = ['bingo' => $bingo, 'min' => $bingo->isNotEmpty() ? [] : $players->where('total', $players->min('total'))->pluck('id')->values(), 'max' => $bingo->isNotEmpty() ? [] : $players->where('total', $players->max('total'))->pluck('id')->values()];
-        }
-
-        return response()->json(['code' => $code, 'status' => $room->status, 'me' => $me->id, 'board' => $visible, 'revealed' => $room->revealed, 'players' => $players, 'winners' => $winners])->header('Cache-Control', 'no-store, private');
     }
 
-    public function action(Request $request, string $code)
+    public function action(Request $request, string $code, BettingGame $game)
     {
         $data = $request->validate(['action' => 'required|in:start,reveal,reset']);
 
-        return DB::transaction(function () use ($request, $code, $data) {
+        return DB::transaction(function () use ($request, $code, $data, $game) {
             $room = Room::where('code', $code)->lockForUpdate()->firstOrFail();
             $me = $this->member($request, $room);
             abort_unless($me->is_host, 403, 'Solo chi ha creato la stanza può gestire il tavolo.');
-            if ($data['action'] === 'start') {
-                abort_unless($room->status === 'waiting', 409, 'La partita è già iniziata.');
-                abort_if($room->players()->count() < 2, 422, 'Servono almeno 2 giocatori.');
-                $deck = [];
-                foreach (['denari', 'coppe', 'spade', 'bastoni'] as $suit) {
-                    foreach (range(2, 11) as $value) {
-                        $deck[] = ['suit' => $suit, 'value' => $value];
-                    }
-                } shuffle($deck);
-                $room->board = array_splice($deck, 0, 3);
-                $room->revealed = 0;
-                $room->status = 'playing';
-                foreach ($room->players as $p) {
-                    $p->update(['hand' => array_splice($deck, 0, 3)]);
-                }
-            } elseif ($data['action'] === 'reveal') {
-                abort_unless($room->status === 'playing', 409, 'Non ci sono carte da scoprire.');
-                abort_unless($request->integer('expected_revealed', -1) === $room->revealed, 409, 'Il tavolo è cambiato. Riprova.');
-                $room->revealed++;
-                if ($room->revealed === 3) {
-                    $room->status = 'finished';
-                }
-            } else {
-                abort_unless($room->status === 'finished', 409, 'Completa prima la partita.');
-                $room->status = 'waiting';
-                $room->revealed = 0;
-                $room->board = null;
-                $room->players()->update(['hand' => null]);
-            }
+            match ($data['action']) {
+                'start' => $game->start($room),
+                'reveal' => $game->reveal($room, $request->integer('expected_revealed', -1)),
+                'reset' => $game->reset($room),
+            };
+            $room->revision++;
+            $room->save();
+
+            return ['ok' => true];
+        });
+    }
+
+    public function bet(Request $request, string $code, BettingGame $game)
+    {
+        $data = $request->validate([
+            'action' => 'required|in:check,call,raise,fold,all_in',
+            'amount' => 'nullable|integer|min:1|max:2147483647',
+            'expected_revision' => 'required|integer|min:0',
+        ]);
+
+        return DB::transaction(function () use ($request, $code, $data, $game) {
+            $room = Room::where('code', $code)->lockForUpdate()->firstOrFail();
+            $me = $this->member($request, $room);
+            abort_unless($room->revision === (int) $data['expected_revision'], 409, 'Il tavolo è cambiato. Controlla la puntata e riprova.');
+            $game->bet($room, $me, $data['action'], isset($data['amount']) ? (int) $data['amount'] : null);
+            $room->revision++;
             $room->save();
 
             return ['ok' => true];

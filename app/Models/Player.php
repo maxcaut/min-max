@@ -12,6 +12,6 @@ class Player extends Model
 
     protected function casts(): array
     {
-        return ['hand' => 'array', 'is_host' => 'boolean'];
+        return ['hand' => 'array', 'is_host' => 'boolean', 'chips' => 'integer', 'committed' => 'integer', 'round_bet' => 'integer', 'folded' => 'boolean', 'in_hand' => 'boolean'];
     }
 }

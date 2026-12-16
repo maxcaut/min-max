@@ -36,29 +36,107 @@ function card(data, discarded = false) {
  if (discarded) element.append(node('span','discard-label','SCARTATA'));
  return element;
 }
+const chips = value => new Intl.NumberFormat('it-IT').format(value);
+let bettingInputKey = '';
 function render(state) {
- const fingerprint = JSON.stringify(state); if (fingerprint === renderedState) return; renderedState = fingerprint; current = state;
- $('home').hidden = true; $('room').hidden = false; $('invite-code').textContent = state.code; $('player-count').textContent = `${state.players.length} / 8`;
- const me = state.players.find(p => p.id === state.me); const waiting = state.status === 'waiting', finished = state.status === 'finished';
- $('reveal-count').textContent = `${state.revealed} / 3 carte scoperte`; $('table-phase').textContent = waiting ? 'LA SERATA STA PER INIZIARE' : finished ? 'LE CARTE HANNO PARLATO' : 'UNA CARTA ALLA VOLTA';
+ const fingerprint = JSON.stringify(state);
+ if (fingerprint === renderedState) return;
+ renderedState = fingerprint; current = state;
+ $('home').hidden = true; $('room').hidden = false;
+ $('invite-code').textContent = state.code; $('player-count').textContent = `${state.players.length} / 8`;
+ const me = state.players.find(p => p.id === state.me);
+ const waiting = state.status === 'waiting', finished = state.status === 'finished';
+ const betting = state.betting, actor = state.players.find(p => p.id === betting.actor);
+ const funded = state.players.filter(p => p.chips > 0).length;
+ $('reveal-count').textContent = `${state.revealed} / 3 carte scoperte`;
+ $('table-phase').textContent = waiting ? 'LA SERATA STA PER INIZIARE' : finished ? 'LE CARTE HANNO PARLATO' : betting.phase === 'betting' ? 'È IL MOMENTO DI PUNTARE' : 'UNA CARTA ALLA VOLTA';
+ $('pot-amount').textContent = chips(betting.pot);
+ $('pot-label').textContent = finished ? 'Piatto assegnato' : 'Piatto della mano';
+ $('hand-number').textContent = `Mano ${Math.max(1,state.hand_number)}`;
  $('board-cards').replaceChildren(...Array.from({length:3}, (_,i) => card(state.board[i])));
- $('hand-cards').replaceChildren(...(me.hand?.length ? me.hand : [null,null,null]).map(c => card(c, c && state.board.some(b => b.value === c.value))));
- $('my-total').textContent = waiting ? '—' : me.total;
- $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : 'Totale = carte scoperte a terra + carte non scartate nella tua mano.';
- $('table-message').textContent = waiting ? (state.players.length < 2 ? 'Invita almeno un amico per iniziare la partita.' : me.host ? 'La compagnia è pronta? Puoi distribuire le carte.' : 'Aspettiamo che chi ha creato la stanza distribuisca le carte.') : finished ? 'Mano conclusa. Ecco chi ha vinto.' : me.host ? 'Scopri la prossima carta: gli scarti sono automatici.' : 'Chi ha creato la stanza scoprirà la prossima carta.';
- const action = $('game-action'); action.hidden = !me.host; action.disabled = busy || (waiting && state.players.length < 2); action.textContent = waiting ? 'Distribuisci le carte' : finished ? 'Un’altra mano' : `Scopri la ${['prima','seconda','terza'][state.revealed]} carta`;
+ $('hand-cards').replaceChildren(...(me.hand?.length ? me.hand : waiting ? [null,null,null] : []).map(c => card(c, c && state.board.some(b => b.value === c.value))));
+ $('my-total').textContent = waiting || me.total === null ? '—' : me.total;
+ $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : !me.in_hand ? 'Sei spettatore: non avevi fiches per questa mano.' : me.folded ? 'Hai passato: le tue fiches nel piatto restano in gioco, ma non puoi vincerlo.' : 'Totale = carte scoperte a terra + carte non scartate nella tua mano.';
+ $('table-message').textContent = waiting ? (funded < 2 ? 'Servono almeno 2 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la tua puntata sotto la mano.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : me.host ? 'Puntate chiuse. Puoi scoprire la prossima carta.' : 'Puntate chiuse. Il capotavolo scoprirà la prossima carta.';
+ const action = $('game-action');
+ action.hidden = !me.host || (!waiting && !finished && betting.phase !== 'reveal');
+ action.disabled = busy || (waiting && funded < 2);
+ action.textContent = waiting ? 'Distribuisci · quota 10' : finished ? 'Un’altra mano' : `Scopri la ${['prima','seconda','terza'][state.revealed]} carta`;
  $('leave-button').hidden = !waiting;
- $('players-list').replaceChildren(...state.players.map((p,i) => { const row = node('div','player-row'); row.append(node('span','avatar',Array.from(p.name)[0].toLocaleUpperCase())); const label = node('div','player-name',p.name + (p.id === state.me ? ' (tu)' : '')); label.append(node('small','',p.host ? 'CAPOTAVOLO' : waiting ? 'AL TAVOLO' : `${p.count} carte in mano`)); row.append(label); if (finished) row.append(node('span','player-score',p.total)); return row; }));
- $('results').replaceChildren();
- if (state.winners) {
-  const bingo = state.winners.bingo.length > 0;
-  for (const [type,label] of bingo ? [['bingo','Bingo!']] : [['min','Minimo'],['max','Massimo']]) {
-   const ids = state.winners[type]; const row = node('div','result-line'); row.append(node('strong','',label),node('span','',state.players.filter(p => ids.includes(p.id)).map(p => `${p.name}${type !== 'bingo' ? ` · ${p.total} punti` : ''}`).join(' / '))); $('results').append(row);
+ $('players-list').replaceChildren(...state.players.map(p => {
+  const row = node('div',`player-row${p.id === betting.actor ? ' is-actor' : ''}${p.folded ? ' is-folded' : ''}`);
+  row.append(node('span','avatar',Array.from(p.name)[0].toLocaleUpperCase()));
+  const label = node('div','player-name',p.name + (p.id === state.me ? ' (tu)' : ''));
+  if (p.id === betting.dealer) { const dealer = node('span','dealer-label','D'); dealer.title = 'Mazziere'; label.append(dealer); }
+  const status = waiting ? (p.chips === 0 ? 'SENZA FICHES' : p.host ? 'CAPOTAVOLO' : 'AL TAVOLO') : !p.in_hand ? 'SPETTATORE' : p.folded ? 'HA PASSATO' : p.all_in ? 'ALL-IN' : p.id === betting.actor ? 'STA PUNTANDO' : `${p.count} carte · ${chips(p.round_bet)} nel giro`;
+  label.append(node('small','',status)); row.append(label);
+  const balance = node('div','player-chips',chips(p.chips)); balance.append(node('small','','fiches')); row.append(balance); return row;
+ }));
+ renderBetting(state,me);
+ renderResults(state);
+}
+function renderBetting(state, me) {
+ const betting = state.betting;
+ $('my-chips').textContent = chips(me.chips); $('my-committed').textContent = chips(me.committed); $('my-call').textContent = state.status === 'playing' && me.in_hand && !me.folded ? chips(Math.min(me.chips,betting.to_call)) : '0';
+ $('betting-controls').hidden = !betting.my_turn;
+ $('betting-wait').hidden = state.status !== 'playing' || betting.my_turn;
+ const actor = state.players.find(p => p.id === betting.actor);
+ $('betting-wait').textContent = me.folded ? 'Hai passato. Puoi seguire il resto della mano.' : !me.in_hand ? 'Segui la mano da spettatore.' : me.all_in ? 'Sei all-in. Resti in gioco per i piatti a cui hai contribuito.' : betting.phase === 'reveal' ? 'Giro concluso. Attendiamo la prossima carta.' : `Turno di ${actor?.name || 'un giocatore'}.`;
+ $('betting-round-label').textContent = `Giro ${state.revealed + 1} di 3`;
+ const due = Math.min(me.chips,betting.to_call);
+ $('betting-hint').textContent = betting.to_call ? `Per restare devi aggiungere ${chips(due)} fiches${due === me.chips ? ' (all-in)' : ''}.` : 'Puoi fare check o aprire una puntata.';
+ $('check-call').textContent = betting.to_call ? `Chiama ${chips(due)}${due === me.chips ? ' · all-in' : ''}` : 'Check';
+ $('check-call').disabled = busy || !betting.my_turn;
+ $('fold-button').disabled = busy || !betting.my_turn;
+ $('all-in-button').textContent = `All-in · ${chips(me.chips)}`;
+ $('all-in-button').disabled = busy || !betting.can_all_in;
+ const fullRaise = betting.can_raise && betting.max_raise_to >= betting.min_raise_to;
+ $('raise-form').hidden = !fullRaise;
+ $('raise-submit').disabled = busy || !fullRaise;
+ $('raise-label').textContent = `${betting.current_bet ? 'Rilancia' : 'Punta'} · totale nel giro`;
+ $('raise-submit').textContent = betting.current_bet ? 'Rilancia' : 'Punta';
+ $('raise-amount').min = betting.min_raise_to; $('raise-amount').max = betting.max_raise_to;
+ $('raise-amount').disabled = busy || !fullRaise;
+ const key = `${state.revision}:${betting.actor}`;
+ if (key !== bettingInputKey) { $('raise-amount').value = betting.min_raise_to; bettingInputKey = key; }
+ $('raise-limit').textContent = `Minimo ${chips(betting.min_raise_to)} · massimo ${chips(betting.max_raise_to)}. Il totale include le fiches già puntate in questo giro.`;
+}
+function renderResults(state) {
+ const results = $('results'); results.replaceChildren();
+ if (state.status !== 'finished') return;
+ const labels = {min:'Minimo',max:'Massimo',bingo:'Bingo',uncontested:'Ultimo in gioco',sole_eligible:'Unico avente diritto'};
+ state.betting.pots.forEach((pot,i) => {
+  const block = node('div','result-line pot-result');
+  block.append(node('h3','',`${i === 0 ? 'Piatto principale' : `Piatto separato ${i}`} · ${chips(pot.amount)} fiches`));
+  for (const kind of Object.keys(labels)) {
+   const awards = pot.awards.filter(a => a.kind === kind);
+   if (awards.length) { const line = node('p'); line.append(node('strong','',labels[kind] + ': '),document.createTextNode(awards.map(a => `${state.players.find(p => p.id === a.player_id)?.name || 'Giocatore'} +${chips(a.amount)}`).join(' / '))); block.append(line); }
   }
-  const details = node('details','result-line'); details.append(node('summary','','Mostra le mani finali'));
-  state.players.forEach(p => { const group = node('div'); group.append(node('strong','',p.name)); const hand = node('div','hand-cards'); hand.append(...p.hand.map(c => card(c,state.board.some(b => b.value === c.value)))); group.append(hand); details.append(group); }); $('results').append(details);
+  if (i > 0) block.append(node('p','payout-note','Riservato a: ' + pot.eligible.map(id => state.players.find(p => p.id === id)?.name).join(', ')));
+  results.append(block);
+ });
+ if (state.betting.refunds.length) { const refunds = node('div','result-line'); refunds.textContent = 'Restituite le fiches non chiamate: ' + state.betting.refunds.map(r => `${state.players.find(p => p.id === r.player_id)?.name} +${chips(r.amount)}`).join(' / '); results.append(refunds); }
+ if (state.revealed === 3) {
+  const details = node('details','result-line'); details.append(node('summary','','Mostra le mani allo showdown'));
+  state.players.filter(p => p.in_hand && !p.folded && p.hand).forEach(p => {
+   const group = node('div'); group.append(node('strong','',`${p.name} · totale ${p.total}`));
+   const hand = node('div','hand-cards'); hand.append(...p.hand.map(c => card(c,state.board.some(b => b.value === c.value)))); group.append(hand); details.append(group);
+  });
+  results.append(details);
  }
 }
+async function sendBet(action, amount = null) {
+ if (busy || !current?.betting.my_turn) return;
+ const revision = current.revision;
+ busy = true; renderBetting(current,current.players.find(p => p.id === current.me));
+ try { await api(`/${roomCode}/bet`,{action,amount,expected_revision:revision}); await poll(); }
+ catch(error) { notify(error.message); await poll(); }
+ finally { busy = false; renderedState = ''; if(current) render(current); }
+}
+$('check-call').addEventListener('click', () => sendBet(current.betting.to_call ? 'call' : 'check'));
+$('fold-button').addEventListener('click', () => sendBet('fold'));
+$('all-in-button').addEventListener('click', () => sendBet('all_in'));
+$('raise-form').addEventListener('submit', event => { event.preventDefault(); sendBet('raise',Number($('raise-amount').value)); });
 async function poll(initial = false) {
  clearTimeout(pollTimer); if (!roomCode) return;
  try { const state = await api('/' + roomCode); render(state); $('connection-status').textContent = 'Tavolo sincronizzato'; }

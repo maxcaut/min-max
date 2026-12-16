@@ -12,5 +12,6 @@ Route::middleware('throttle:30,1')->group(function () {
 Route::middleware('throttle:120,1')->group(function () {
     Route::get('/api/rooms/{code}', [GameController::class, 'state']);
     Route::post('/api/rooms/{code}/action', [GameController::class, 'action']);
+    Route::post('/api/rooms/{code}/bet', [GameController::class, 'bet']);
     Route::post('/api/rooms/{code}/leave', [GameController::class, 'leave']);
 });

@@ -10,7 +10,7 @@ class Room extends Model
 
     protected function casts(): array
     {
-        return ['board' => 'array', 'revealed' => 'integer'];
+        return ['board' => 'array', 'revealed' => 'integer', 'betting' => 'array', 'hand_number' => 'integer', 'revision' => 'integer'];
     }
 
     public function players()
