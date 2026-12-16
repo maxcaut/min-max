@@ -5,6 +5,8 @@ services:
     plan: free
     healthCheckPath: /up
     envVars:
+      - key: ADMIN_PASSWORD
+        sync: false
       - key: APP_NAME
         value: Scarta e Vinci M&m
       - key: APP_KEY

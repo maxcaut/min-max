@@ -107,3 +107,11 @@ La versione precedente alle puntate è stata verificata anche nel browser a 390 
 - `tests/Feature/BettingTest.php`: test di puntate, saldi e piatti.
 
 La nuova migrazione aggiunge i campi per fiches e puntate. In locale applicarla con `php artisan migrate`; su Render l’entrypoint Docker la esegue automaticamente al deploy.
+
+## Statistiche admin
+
+Imposta `ADMIN_PASSWORD` (almeno 16 caratteri, una password lunga e casuale) nelle variabili ambiente di Render, poi esegui il deploy. Non modificare `APP_KEY`. Apri `https://TUO-SITO/admin` e accedi con la password scelta. In locale configura la stessa variabile in `.env`. Senza password valida il pannello è disabilitato. Il login è limitato a 5 tentativi al minuto per IP, dura un’ora e viene revocato se cambi password.
+
+Il pannello mostra ingressi, stanze create e mani avviate per giorno italiano; elenca nickname, stanza, ingresso, ultima attività, uscita esplicita e mani cumulative per partecipazione. Puoi filtrare per giorno e nickname, con 50 righe per pagina. Il conteggio degli attivi considera le richieste al gioco negli ultimi 60 secondi: una scheda in background potrebbe non risultare attiva. Chi chiude il browser non registra un’uscita esplicita.
+
+Lo storico resta dopo l’uscita dal tavolo e l’eliminazione della stanza. Nessun IP o token dei giocatori viene incluso nello storico. I nickname non identificano persone uniche. I record già presenti vengono importati dalla migrazione, senza ricostruire mani o attività passate. Su Render Free tutto lo storico si perde insieme al file SQLite ai riavvii/deploy. Non occorre un disco persistente per la modalità scelta.

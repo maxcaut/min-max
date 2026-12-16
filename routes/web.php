@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminController;
 use App\Http\Controllers\GameController;
 use Illuminate\Support\Facades\Route;
 
@@ -15,3 +16,7 @@ Route::middleware('throttle:120,1')->group(function () {
     Route::post('/api/rooms/{code}/bet', [GameController::class, 'bet']);
     Route::post('/api/rooms/{code}/leave', [GameController::class, 'leave']);
 });
+
+Route::get('/admin', [AdminController::class, 'index']);
+Route::post('/admin/login', [AdminController::class, 'login'])->middleware('throttle:5,1');
+Route::post('/admin/logout', [AdminController::class, 'logout']);

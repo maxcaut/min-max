@@ -47,7 +47,11 @@ class GameController extends Controller
 
     private function member(Request $request, Room $room): Player
     {
-        return $room->players()->where('token', $request->session()->get('player_'.$room->code, ''))->firstOrFail();
+        $player = $room->players()->where('token', $request->session()->get('player_'.$room->code, ''))->firstOrFail();
+        DB::table('participations')->where('player_id', $player->id)
+            ->where('last_seen_at', '<', now()->subSeconds(30))->update(['last_seen_at' => now()]);
+
+        return $player;
     }
 
     public function state(Request $request, string $code, BettingGame $game)

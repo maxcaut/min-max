@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Player;
 use App\Models\Room;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /** All mutations run inside a transaction with the room row locked. */
 class BettingGame
@@ -38,6 +39,10 @@ class BettingGame
             $ante = $inHand ? min(self::ANTE, $player->chips) : 0;
             $player->fill(['chips' => $player->chips - $ante, 'committed' => $ante, 'round_bet' => 0, 'folded' => false, 'in_hand' => $inHand, 'hand' => $inHand ? array_splice($deck, 0, 3) : null])->save();
         }
+        DB::table('hand_history')->insert([
+            'room_id' => $room->id, 'number' => $room->hand_number, 'started_at' => now(),
+        ]);
+        DB::table('participations')->whereIn('player_id', $seated->pluck('id'))->increment('hands_played');
         $this->openRound($room, $players);
     }
 
@@ -89,7 +94,7 @@ class BettingGame
     public function expireTurn(Room $room): bool
     {
         $state = $room->betting ?? [];
-        if ($room->status !== 'playing' || ($state['phase'] ?? '') !== 'betting' || !isset($state['turn_deadline']) || now()->timestamp < $state['turn_deadline']) {
+        if ($room->status !== 'playing' || ($state['phase'] ?? '') !== 'betting' || ! isset($state['turn_deadline']) || now()->timestamp < $state['turn_deadline']) {
             return false;
         }
         $this->bet($room, $room->players()->findOrFail($state['actor']), 'fold', null);
