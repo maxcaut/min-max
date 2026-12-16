@@ -39,6 +39,20 @@ function card(data, discarded = false) {
 const chips = value => new Intl.NumberFormat('it-IT').format(value);
 let bettingInputKey = '';
 let clockOffset = 0;
+const seenTimeoutEvents = new Set();
+function notifyTimeouts(state) {
+ const messages = [];
+ for (const event of state.betting.timeout_events || []) {
+  const key = `${state.code}:${event.id}`;
+  if (seenTimeoutEvents.has(key)) continue;
+  seenTimeoutEvents.add(key);
+  const player = state.players.find(p => p.id === event.player_id);
+  messages.push(event.player_id === state.me
+   ? 'Tempo scaduto: hai passato automaticamente.'
+   : `${player?.name || 'Un giocatore'} ha passato automaticamente: 30 secondi scaduti.`);
+ }
+ if (messages.length) notify(messages.join(' '));
+}
 function updateTurnTimer() {
  const deadline = current?.betting.turn_deadline;
  $('turn-timer').hidden = !deadline || current.status !== 'playing';
@@ -49,6 +63,7 @@ function render(state) {
  const fingerprint = JSON.stringify(state);
  if (fingerprint === renderedState) return;
  renderedState = fingerprint; current = state;
+ notifyTimeouts(state);
  clockOffset = state.betting.server_time - Date.now() / 1000;
  updateTurnTimer();
  $('home').hidden = true; $('room').hidden = false;

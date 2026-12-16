@@ -93,6 +93,9 @@ class BettingGame
             return false;
         }
         $this->bet($room, $room->players()->findOrFail($state['actor']), 'fold', null);
+        $updated = $room->betting;
+        $updated['timeout_events'][] = ['id' => $room->hand_number.':'.($room->revision + 1), 'player_id' => $state['actor']];
+        $room->betting = $updated;
         $room->revision++;
         $room->save();
 
@@ -331,6 +334,7 @@ class BettingGame
             'my_turn' => $myTurn, 'pots' => $state['pots'] ?? [], 'refunds' => $state['refunds'] ?? [],
             'payouts' => $awards->groupBy('player_id')->map(fn ($items) => $items->sum('amount'))->all(),
             'turn_deadline' => $state['turn_deadline'] ?? null, 'server_time' => now()->timestamp,
+            'timeout_events' => $state['timeout_events'] ?? [],
             'player_actions' => $state['player_actions'] ?? [],
             'last_action' => $state['last_action'] ?? null, 'uncontested' => $state['uncontested'] ?? false,
         ];

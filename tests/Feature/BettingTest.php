@@ -84,10 +84,21 @@ class BettingTest extends TestCase
         $this->getJson('/api/rooms/BET123')->assertJsonPath('betting.actor', $this->players[1]->id);
         $this->travel(1)->seconds();
         $this->getJson('/api/rooms/BET123')
+            ->assertJsonPath('betting.timeout_events.0.player_id', $this->players[1]->id)
+            ->assertJsonCount(1, 'betting.timeout_events')
             ->assertJsonPath('players.1.folded', true)
             ->assertJsonPath('betting.player_actions.'.$this->players[1]->id.'.action', 'fold')
             ->assertJsonPath('betting.actor', $this->players[2]->id);
         $this->assertSame(now()->addSeconds(30)->timestamp, $this->room->fresh()->betting['turn_deadline']);
+        // A later move must not hide the timeout from clients polling afterwards.
+        $this->bet(2, 'check');
+        $this->asPlayer(0);
+        $this->getJson('/api/rooms/BET123')
+            ->assertJsonPath('betting.actor', $this->players[0]->id)
+            ->assertJsonPath('betting.timeout_events.0.player_id', $this->players[1]->id)
+            ->assertJsonCount(1, 'betting.timeout_events');
+        $this->getJson('/api/rooms/BET123')->assertJsonCount(1, 'betting.timeout_events');
+
     }
 
     public function test_late_move_is_rejected_and_timeout_is_saved(): void
@@ -97,6 +108,8 @@ class BettingTest extends TestCase
         $this->bet(1, 'check', status: 409);
         $this->assertTrue($this->players[1]->fresh()->folded);
         $this->assertSame('finished', $this->room->fresh()->status);
+        $this->asPlayer(0);
+        $this->getJson('/api/rooms/BET123')->assertJsonPath('betting.timeout_events.0.player_id', $this->players[1]->id);
     }
 
     public function test_choices_remain_public_when_round_automatically_reveals(): void
