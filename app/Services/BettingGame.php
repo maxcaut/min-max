@@ -74,7 +74,29 @@ class BettingGame
         if ($state['actor'] === null) {
             $state['phase'] = 'reveal';
         }
+        $state['turn_deadline'] = $state['actor'] === null ? null : now()->addSeconds(30)->timestamp;
         $room->betting = $state;
+        $this->autoReveal($room);
+    }
+
+    private function autoReveal(Room $room): void
+    {
+        if ($room->status === 'playing' && ($room->betting['phase'] ?? '') === 'reveal') {
+            $this->reveal($room, $room->revealed);
+        }
+    }
+
+    public function expireTurn(Room $room): bool
+    {
+        $state = $room->betting ?? [];
+        if ($room->status !== 'playing' || ($state['phase'] ?? '') !== 'betting' || !isset($state['turn_deadline']) || now()->timestamp < $state['turn_deadline']) {
+            return false;
+        }
+        $this->bet($room, $room->players()->findOrFail($state['actor']), 'fold', null);
+        $room->revision++;
+        $room->save();
+
+        return true;
     }
 
     private function minimumRaiseTo(array $state): int
@@ -134,6 +156,7 @@ class BettingGame
         $player->save();
         $state['acted_at'][$player->id] = $state['current_bet'];
         $state['last_action'] = ['player_id' => $player->id, 'action' => $action, 'amount' => $paid];
+        $state['player_actions'][$player->id] = $state['last_action'];
         $contenders = $this->contenders($players);
         if ($contenders->count() === 1) {
             $room->betting = $state;
@@ -154,9 +177,11 @@ class BettingGame
         $state['pending'] = $pending;
         $state['actor'] = $pending[0] ?? null;
         $state['phase'] = $state['actor'] === null ? 'reveal' : 'betting';
+        $state['turn_deadline'] = $state['actor'] === null ? null : now()->addSeconds(30)->timestamp;
         $room->betting = $state;
         if ($state['phase'] === 'reveal') {
             $this->refundUncalled($room, $players);
+            $this->autoReveal($room);
         }
     }
 
@@ -267,6 +292,7 @@ class BettingGame
             }
             $pots[] = ['amount' => $amount, 'eligible' => $eligible->pluck('id')->all(), 'winners' => $winners, 'awards' => $awards];
         }
+        $state['turn_deadline'] = null;
         $state['phase'] = 'settled';
         $state['actor'] = null;
         $state['pending'] = [];
@@ -304,6 +330,8 @@ class BettingGame
             'can_all_in' => $myTurn && ($me->chips <= $toCall || $canRaise),
             'my_turn' => $myTurn, 'pots' => $state['pots'] ?? [], 'refunds' => $state['refunds'] ?? [],
             'payouts' => $awards->groupBy('player_id')->map(fn ($items) => $items->sum('amount'))->all(),
+            'turn_deadline' => $state['turn_deadline'] ?? null, 'server_time' => now()->timestamp,
+            'player_actions' => $state['player_actions'] ?? [],
             'last_action' => $state['last_action'] ?? null, 'uncontested' => $state['uncontested'] ?? false,
         ];
     }

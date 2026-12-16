@@ -29,9 +29,10 @@ class GameTest extends TestCase
 
     private function closeBettingRound(Room $room): void
     {
+        $revealed = $room->fresh()->revealed;
         for ($i = 0; $i < 20; $i++) {
             $room->refresh();
-            if (($room->betting['phase'] ?? '') !== 'betting') {
+            if ($room->revealed !== $revealed || $room->status === 'finished' || ($room->betting['phase'] ?? '') !== 'betting') {
                 return;
             }
             $actor = $room->players()->findOrFail($room->betting['actor']);
@@ -97,19 +98,16 @@ class GameTest extends TestCase
         $this->login($room, $p[0]);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertOk();
         $room->update(['board' => [$card(2), $card(2, 'coppe'), $card(11)]]);
-        $this->closeBettingRound($room);
         $p[0]->update(['hand' => [$card(2, 'spade'), $card(2, 'bastoni'), $card(11, 'spade')]]);
         $p[1]->update(['hand' => [$card(3), $card(4), $card(10)]]);
         $this->login($room, $p[0]);
-        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertOk();
+        $this->closeBettingRound($room);
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('players.0.count', 1)->assertJsonPath('players.0.total', 13)->assertJsonCount(1, 'board');
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertStatus(409);
         $this->closeBettingRound($room);
         $this->login($room, $p[0]);
-        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 1])->assertOk();
         $this->closeBettingRound($room);
         $this->login($room, $p[0]);
-        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 2])->assertOk();
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'finished')->assertJsonPath('players.0.total', 15)->assertJsonPath('players.1.total', 32)->assertJsonPath('winners.bingo.0', $p[0]->id)->assertJsonCount(3, 'players.1.hand');
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reset'])->assertOk();
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'waiting')->assertJsonPath('board', [])->assertJsonPath('players.0.hand', []);

@@ -56,6 +56,8 @@ class GameController extends Controller
             // Read a consistent room/players snapshot so a concurrent new deal cannot leak hands.
             $room = Room::where('code', $code)->lockForUpdate()->firstOrFail();
             $me = $this->member($request, $room);
+            $game->expireTurn($room);
+            $me->refresh();
             $seated = $room->players()->orderBy('id')->get();
             $visible = array_slice($room->board ?? [], 0, $room->revealed);
             $values = array_column($visible, 'value');
@@ -118,6 +120,9 @@ class GameController extends Controller
         return DB::transaction(function () use ($request, $code, $data, $game) {
             $room = Room::where('code', $code)->lockForUpdate()->firstOrFail();
             $me = $this->member($request, $room);
+            if ($game->expireTurn($room)) {
+                return response()->json(['message' => 'Tempo scaduto: il giocatore ha passato automaticamente.'], 409);
+            }
             abort_unless($room->revision === (int) $data['expected_revision'], 409, 'Il tavolo è cambiato. Controlla la puntata e riprova.');
             $game->bet($room, $me, $data['action'], isset($data['amount']) ? (int) $data['amount'] : null);
             $room->revision++;

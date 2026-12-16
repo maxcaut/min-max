@@ -76,6 +76,40 @@ class BettingTest extends TestCase
         $this->fail('La mano non termina.');
     }
 
+    public function test_turn_expires_after_thirty_seconds_and_is_visible_to_others(): void
+    {
+        $this->table([1000, 1000, 1000]);
+        $this->asPlayer(0);
+        $this->travel(29)->seconds();
+        $this->getJson('/api/rooms/BET123')->assertJsonPath('betting.actor', $this->players[1]->id);
+        $this->travel(1)->seconds();
+        $this->getJson('/api/rooms/BET123')
+            ->assertJsonPath('players.1.folded', true)
+            ->assertJsonPath('betting.player_actions.'.$this->players[1]->id.'.action', 'fold')
+            ->assertJsonPath('betting.actor', $this->players[2]->id);
+        $this->assertSame(now()->addSeconds(30)->timestamp, $this->room->fresh()->betting['turn_deadline']);
+    }
+
+    public function test_late_move_is_rejected_and_timeout_is_saved(): void
+    {
+        $this->table();
+        $this->travel(30)->seconds();
+        $this->bet(1, 'check', status: 409);
+        $this->assertTrue($this->players[1]->fresh()->folded);
+        $this->assertSame('finished', $this->room->fresh()->status);
+    }
+
+    public function test_choices_remain_public_when_round_automatically_reveals(): void
+    {
+        $this->table();
+        $this->bet(1, 'raise', 20);
+        $this->bet(0, 'call');
+        $this->asPlayer(1);
+        $this->getJson('/api/rooms/BET123')->assertJsonPath('revealed', 1)
+            ->assertJsonPath('betting.player_actions.'.$this->players[0]->id.'.action', 'call')
+            ->assertJsonPath('betting.player_actions.'.$this->players[1]->id.'.amount', 20);
+    }
+
     public function test_ante_turns_validation_and_optimistic_locking(): void
     {
         $this->table();
@@ -91,7 +125,7 @@ class BettingTest extends TestCase
         $this->asPlayer(0);
         $this->postJson('/api/rooms/BET123/bet', ['action' => 'call', 'expected_revision' => 0])->assertStatus(409);
         $this->bet(0, 'call');
-        $this->assertSame('reveal', $this->room->fresh()->betting['phase']);
+        $this->assertSame(1, $this->room->fresh()->revealed);
         $this->assertSame(60, $this->room->players()->sum('committed'));
         $this->assertSame(1940, $this->room->players()->sum('chips'));
         $this->bet(0, 'call', status: 409);
@@ -169,16 +203,16 @@ class BettingTest extends TestCase
         $this->getJson('/api/rooms/BET123')->assertJsonPath('betting.can_raise', false)->assertJsonPath('betting.can_all_in', false)->assertJsonPath('betting.to_call', 5);
         $this->bet(1, 'raise', 45, 422);
         $this->bet(1, 'call');
-        $this->assertSame('reveal', $this->room->fresh()->betting['phase']);
+        $this->assertSame(1, $this->room->fresh()->revealed);
         $this->assertSame(2035, $this->room->players()->sum('chips') + $this->room->players()->sum('committed'));
     }
 
     public function test_all_in_with_insufficient_call_creates_no_negative_balance(): void
     {
         $this->table([1000, 60]);
+        $this->knownCards();
         $this->bet(1, 'all_in');
         $this->bet(0, 'call');
-        $this->knownCards();
         $this->showdown();
         $this->assertSame(1060, $this->room->players()->sum('chips'));
         $this->assertSame(120, $this->room->fresh()->betting['pots'][0]['amount']);
@@ -188,7 +222,7 @@ class BettingTest extends TestCase
     {
         $this->table([1000, 5, 0]);
         $this->knownCards();
-        $this->assertSame('reveal', $this->room->fresh()->betting['phase']);
+        $this->assertSame('finished', $this->room->fresh()->status);
         $this->asPlayer(2);
         $this->getJson('/api/rooms/BET123')->assertJsonPath('players.2.in_hand', false)->assertJsonPath('players.2.hand', [])->assertJsonPath('players.2.total', null);
         $this->showdown();

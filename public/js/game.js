@@ -38,10 +38,19 @@ function card(data, discarded = false) {
 }
 const chips = value => new Intl.NumberFormat('it-IT').format(value);
 let bettingInputKey = '';
+let clockOffset = 0;
+function updateTurnTimer() {
+ const deadline = current?.betting.turn_deadline;
+ $('turn-timer').hidden = !deadline || current.status !== 'playing';
+ if (deadline) $('turn-timer').textContent = `Tempo per la mossa: ${Math.max(0, Math.ceil(deadline - (Date.now() / 1000 + clockOffset)))} s · poi passa automaticamente`;
+}
+setInterval(updateTurnTimer, 250);
 function render(state) {
  const fingerprint = JSON.stringify(state);
  if (fingerprint === renderedState) return;
  renderedState = fingerprint; current = state;
+ clockOffset = state.betting.server_time - Date.now() / 1000;
+ updateTurnTimer();
  $('home').hidden = true; $('room').hidden = false;
  $('invite-code').textContent = state.code; $('player-count').textContent = `${state.players.length} / 8`;
  const me = state.players.find(p => p.id === state.me);
@@ -57,9 +66,9 @@ function render(state) {
  $('hand-cards').replaceChildren(...(me.hand?.length ? me.hand : waiting ? [null,null,null] : []).map(c => card(c, c && state.board.some(b => b.value === c.value))));
  $('my-total').textContent = waiting || me.total === null ? '—' : me.total;
  $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : !me.in_hand ? 'Sei spettatore: non avevi fiches per questa mano.' : me.folded ? 'Hai passato: le tue fiches nel piatto restano in gioco, ma non puoi vincerlo.' : 'Totale = carte scoperte a terra + carte non scartate nella tua mano.';
- $('table-message').textContent = waiting ? (funded < 2 ? 'Servono almeno 2 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la tua puntata sotto la mano.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : me.host ? 'Puntate chiuse. Puoi scoprire la prossima carta.' : 'Puntate chiuse. Il capotavolo scoprirà la prossima carta.';
+ $('table-message').textContent = waiting ? (funded < 2 ? 'Servono almeno 2 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la tua puntata sotto la mano.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : 'Puntate chiuse. La prossima carta si scopre automaticamente.';
  const action = $('game-action');
- action.hidden = !me.host || (!waiting && !finished && betting.phase !== 'reveal');
+ action.hidden = !me.host || (!waiting && !finished);
  action.disabled = busy || (waiting && funded < 2);
  action.textContent = waiting ? 'Distribuisci · quota 10' : finished ? 'Un’altra mano' : `Scopri la ${['prima','seconda','terza'][state.revealed]} carta`;
  $('leave-button').hidden = !waiting;
@@ -69,7 +78,13 @@ function render(state) {
   const label = node('div','player-name',p.name + (p.id === state.me ? ' (tu)' : ''));
   if (p.id === betting.dealer) { const dealer = node('span','dealer-label','D'); dealer.title = 'Mazziere'; label.append(dealer); }
   const status = waiting ? (p.chips === 0 ? 'SENZA FICHES' : p.host ? 'CAPOTAVOLO' : 'AL TAVOLO') : !p.in_hand ? 'SPETTATORE' : p.folded ? 'HA PASSATO' : p.all_in ? 'ALL-IN' : p.id === betting.actor ? 'STA PUNTANDO' : `${p.count} carte · ${chips(p.round_bet)} nel giro`;
-  label.append(node('small','',status)); row.append(label);
+  label.append(node('small','',status));
+  const choice = betting.player_actions?.[p.id];
+  if (!waiting && choice) {
+   const names = {check:'Check',call:'Chiama',raise:'Punta / rilancia',fold:'Passa',all_in:'All-in'};
+   label.append(node('small','',`Ultima scelta: ${names[choice.action]}${choice.amount ? ' · ' + chips(choice.amount) + ' fiches' : ''}`));
+  }
+  row.append(label);
   const balance = node('div','player-chips',chips(p.chips)); balance.append(node('small','','fiches')); row.append(balance); return row;
  }));
  renderBetting(state,me);
@@ -145,7 +160,7 @@ async function poll(initial = false) {
 }
 $('game-action').addEventListener('click', async () => {
  if (busy || !current) return; busy = true; $('game-action').disabled = true;
- try { await api(`/${roomCode}/action`, {action:current.status === 'waiting' ? 'start' : current.status === 'finished' ? 'reset' : 'reveal', expected_revealed:current.revealed}); await poll(); }
+ try { await api(`/${roomCode}/action`, {action:current.status === 'waiting' ? 'start' : current.status === 'finished' ? 'reset' : 'reset'}); await poll(); }
  catch(error) { notify(error.message); }
  finally { busy = false; renderedState = ''; if(current) render(current); }
 });
