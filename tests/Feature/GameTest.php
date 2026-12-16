@@ -109,13 +109,13 @@ class GameTest extends TestCase
         $p[1]->update(['hand' => [$card(3), $card(4), $card(10)]]);
         $this->login($room, $p[0]);
         $this->closeBettingRound($room);
-        $this->getJson('/api/rooms/ABC123')->assertJsonPath('players.0.count', 1)->assertJsonPath('players.0.total', 13)->assertJsonCount(1, 'board');
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('players.0.count', 1)->assertJsonPath('players.0.total', 11)->assertJsonCount(1, 'board');
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertStatus(409);
         $this->closeBettingRound($room);
         $this->login($room, $p[0]);
         $this->closeBettingRound($room);
         $this->login($room, $p[0]);
-        $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'finished')->assertJsonPath('players.0.total', 15)->assertJsonPath('players.1.total', 32)->assertJsonPath('winners.bingo.0', $p[0]->id)->assertJsonCount(3, 'players.1.hand');
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'finished')->assertJsonPath('players.0.total', 0)->assertJsonPath('players.1.total', 17)->assertJsonPath('winners.bingo.0', $p[0]->id)->assertJsonCount(3, 'players.1.hand');
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reset'])->assertOk();
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'waiting')->assertJsonPath('board', [])->assertJsonPath('players.0.hand', []);
     }

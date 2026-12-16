@@ -233,7 +233,7 @@ class BettingGame
     {
         $values = array_column(array_slice($room->board ?? [], 0, $room->revealed), 'value');
 
-        return array_sum($values) + array_sum(array_map(fn ($c) => in_array($c['value'], $values, true) ? 0 : $c['value'], $player->hand ?? []));
+        return array_sum(array_map(fn ($c) => in_array($c['value'], $values, true) ? 0 : $c['value'], $player->hand ?? []));
     }
 
     public function isBingo(Room $room, Player $player): bool

@@ -83,7 +83,7 @@ function render(state) {
  $('board-cards').replaceChildren(...Array.from({length:3}, (_,i) => card(state.board[i])));
  $('hand-cards').replaceChildren(...(me.hand?.length ? me.hand : waiting ? [null,null,null] : []).map(c => card(c, c && state.board.some(b => b.value === c.value))));
  $('my-total').textContent = waiting || me.total === null ? '—' : me.total;
- $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : !me.in_hand ? 'Sei spettatore: non avevi fiches per questa mano.' : me.folded ? 'Hai passato: le tue fiches nel piatto restano in gioco, ma non puoi vincerlo.' : 'Totale = carte scoperte a terra + carte non scartate nella tua mano.';
+ $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : !me.in_hand ? 'Sei spettatore: non avevi fiches per questa mano.' : me.folded ? 'Hai passato: le tue fiches nel piatto restano in gioco, ma non puoi vincerlo.' : 'Totale = somma delle sole carte non scartate nella tua mano.';
  $('table-message').textContent = waiting ? (funded < 3 ? 'Servono almeno 3 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la mossa.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : 'Puntate chiuse. La prossima carta si scopre automaticamente.';
  const action = $('game-action');
  action.hidden = !me.host || (!waiting && !finished);
