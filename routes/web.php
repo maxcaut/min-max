@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Route;
 Route::view('/', 'game');
 Route::view('/stanza/{code}', 'game')->where('code', '[A-Z0-9]{6}');
 Route::middleware('throttle:30,1')->group(function () {
+    Route::post('/api/rooms/matchmaking', [GameController::class, 'matchmake']);
     Route::post('/api/rooms', [GameController::class, 'create']);
     Route::post('/api/rooms/{code}/join', [GameController::class, 'join']);
 });

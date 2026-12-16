@@ -10,14 +10,15 @@ async function api(path, body) {
  if (!response.ok) { const error = new Error(response.status >= 500 ? 'Il tavolo non risponde. Riprova tra poco.' : response.status === 404 ? 'Stanza non trovata oppure accesso da confermare.' : response.status === 419 ? 'La sessione è scaduta. Ricarica la pagina e riprova.' : response.status === 429 ? 'Troppe richieste: attendi un momento e riprova.' : Object.values(data.errors || {}).flat()[0] || data.message || 'Il tavolo non risponde. Riprova tra poco.'); error.status = response.status; throw error; }
  return data;
 }
-function openName(mode, code = '') { pendingMode = mode; pendingCode = code; $('name-error').textContent = ''; $('name-submit').textContent = mode === 'create' ? 'Crea il tavolo' : 'Prendi posto'; $('name-description').textContent = mode === 'create' ? 'Scegli il nome che vedranno i tuoi amici.' : `Stai per entrare nella stanza ${code}.`; if (!nameDialog.open) nameDialog.showModal(); }
+function openName(mode, code = '') { pendingMode = mode; pendingCode = code; $('name-error').textContent = ''; $('name-submit').textContent = mode === 'create' ? 'Crea il tavolo' : mode === 'match' ? 'Trova giocatori' : 'Prendi posto'; $('name-description').textContent = mode === 'match' ? 'Scegli il nome che vedranno i giocatori al tuo tavolo.' : mode === 'create' ? 'Scegli il nome che vedranno i tuoi amici.' : `Stai per entrare nella stanza ${code}.`; if (!nameDialog.open) nameDialog.showModal(); }
+$('match-open').addEventListener('click', () => openName('match'));
 $('create-open').addEventListener('click', () => openName('create'));
 $('join-form').addEventListener('submit', event => { event.preventDefault(); const code = $('room-code').value.trim().toUpperCase(); if (/^[A-Z0-9]{6}$/.test(code)) openName('join', code); });
 $('room-code').addEventListener('input', event => { event.target.value = event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase(); });
 $('name-form').addEventListener('submit', async event => {
  event.preventDefault(); const name = $('player-name').value.trim(); if (!name) { $('name-error').textContent = 'Scrivi il tuo nome per entrare.'; return; }
  $('name-submit').disabled = true; $('name-error').textContent = '';
- try { const result = await api(pendingMode === 'create' ? '' : `/${pendingCode}/join`, { name }); nameDialog.close(); location.assign('/stanza/' + result.code); }
+ try { const result = await api(pendingMode === 'match' ? '/matchmaking' : pendingMode === 'create' ? '' : `/${pendingCode}/join`, { name }); nameDialog.close(); location.assign('/stanza/' + result.code); }
  catch (error) { $('name-error').textContent = error.message; }
  finally { $('name-submit').disabled = false; }
 });
@@ -69,7 +70,16 @@ function render(state) {
  updateTurnTimer();
  document.body.classList.add('in-room');
  $('room').dataset.status = state.status;
- $('home').hidden = true; $('room').hidden = false;
+ const matching = state.is_public && state.status === 'waiting';
+ const wasMatching = !$('matchmaking').hidden;
+ $('home').hidden = true; $('room').hidden = matching; $('matchmaking').hidden = !matching;
+ if (matching) {
+  $('match-progress').textContent = `${state.players.length} di 3 giocatori al tavolo · ${3 - state.players.length === 1 ? 'manca 1 giocatore' : 'mancano ' + (3 - state.players.length) + ' giocatori'}`;
+  if (!wasMatching) $('match-title').focus();
+ } else if (wasMatching) notify('Compagnia trovata! La partita è iniziata.');
+ $('room-kind').textContent = state.is_public ? 'IL VOSTRO TAVOLO PUBBLICO' : 'LA VOSTRA STANZA PRIVATA';
+ document.querySelector('.invite-bar').hidden = state.is_public;
+
  $('invite-code').textContent = state.code; $('player-count').textContent = `${state.players.length} / 8`;
  const me = state.players.find(p => p.id === state.me);
  const waiting = state.status === 'waiting', finished = state.status === 'finished';
@@ -179,8 +189,8 @@ $('all-in-button').addEventListener('click', () => sendBet('all_in'));
 $('raise-form').addEventListener('submit', event => { event.preventDefault(); sendBet('raise',Number($('raise-amount').value)); });
 async function poll(initial = false) {
  clearTimeout(pollTimer); if (!roomCode) return;
- try { const state = await api('/' + roomCode); render(state); $('connection-status').textContent = 'Tavolo sincronizzato'; document.body.dataset.connection = 'online'; }
- catch(error) { if (initial && error.status === 404) { openName('join', roomCode); return; } $('connection-status').textContent = 'Connessione interrotta · riprovo…'; document.body.dataset.connection = 'offline'; if (initial) notify(error.message); }
+ try { const state = await api('/' + roomCode); render(state); $('connection-status').textContent = 'Tavolo sincronizzato'; document.body.dataset.connection = 'online'; $('match-connection').textContent = 'Puoi tenere aperta questa pagina mentre aspetti.'; }
+ catch(error) { if (error.status === 404 && current?.is_public) { notify('La ricerca è terminata. Entra di nuovo in coda.'); location.assign('/'); return; } if (initial && error.status === 404) { openName('join', roomCode); return; } $('connection-status').textContent = 'Connessione interrotta · riprovo…'; $('match-connection').textContent = 'Connessione interrotta: riproviamo a collegarci alla coda…'; document.body.dataset.connection = 'offline'; if (initial) notify(error.message); }
  pollTimer = setTimeout(() => poll(), document.hidden ? 12000 : 2500);
 }
 $('game-action').addEventListener('click', async () => {
@@ -189,7 +199,9 @@ $('game-action').addEventListener('click', async () => {
  catch(error) { notify(error.message); }
  finally { busy = false; renderedState = ''; if(current) render(current); }
 });
-$('leave-button').addEventListener('click', async () => { if(busy) return; busy=true; try { await api(`/${roomCode}/leave`,{}); location.assign('/'); } catch(error) { notify(error.message); } finally { busy=false; } });
+async function leaveRoom() { if(busy) return; busy=true; try { await api(`/${roomCode}/leave`,{}); location.assign('/'); } catch(error) { notify(error.message); } finally { busy=false; } }
+$('leave-button').addEventListener('click', leaveRoom);
+$('match-cancel').addEventListener('click', leaveRoom);
 async function copy(text) { try { await navigator.clipboard.writeText(text); notify('Copiato! Condividilo con i tuoi amici.'); } catch { notify('Codice stanza: ' + roomCode); } }
 $('copy-code').addEventListener('click', () => copy(roomCode));
 $('share-room').addEventListener('click', async () => { const url=location.origin+'/stanza/'+roomCode; if(navigator.share) { try { await navigator.share({title:'Una mano a Scarta e Vinci M&m?',text:`Entra nella mia stanza con il codice ${roomCode}`,url}); } catch(error) { if(error.name!=='AbortError') await copy(url); } } else await copy(url); });

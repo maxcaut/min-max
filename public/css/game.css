@@ -217,3 +217,9 @@
  .in-room .hand-cards{margin:8px 0}
  .in-room #room[data-status="finished"] .action-dock{grid-row:4}
 }
+
+/* Ricerca automatica della compagnia. */
+.match-choice{grid-column:1 / -1;background:#e8eee4;text-align:center}.match-choice .choice-icon{margin-inline:auto}.match-choice .button{margin-top:16px}.match-choice .choice-footnote{display:block;margin-top:12px}
+.matchmaking-screen{min-height:70vh;display:grid;place-items:center;padding:40px 20px}.matchmaking-screen[hidden]{display:none}.matchmaking-card{max-width:620px;text-align:center;padding:40px 28px;border:1px solid #d5d9c9;border-radius:28px;background:#faf8ef;box-shadow:0 12px 40px #133d3210}.matchmaking-card h1{font-size:clamp(30px,5vw,46px);line-height:1.15;margin:20px 0}.matchmaking-card p{line-height:1.7}.matchmaking-symbol{width:80px;height:80px;display:grid;place-items:center;margin:28px auto;border:2px dashed #aa8349;border-radius:50%;font-size:38px;color:#133d32;animation:queue-pulse 2s ease-in-out infinite}.match-progress{font-size:20px;font-weight:700;color:#133d32}.matchmaking-card .button{margin-top:18px}#match-connection{font-size:14px;color:#637368}.invite-bar[hidden]{display:none}
+@keyframes queue-pulse{50%{transform:scale(1.08);opacity:.55}}
+@media(prefers-reduced-motion:reduce){.matchmaking-symbol{animation:none}}

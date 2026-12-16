@@ -27,6 +27,58 @@ class GameController extends Controller
         });
     }
 
+    public function matchmake(Request $request, BettingGame $game)
+    {
+        $data = $request->validate(['name' => 'required|string|max:24']);
+
+        return DB::transaction(function () use ($request, $data, $game) {
+            DB::table('matchmaking_locks')->where('id', 1)->lockForUpdate()->first();
+            $previous = Room::where('code', $request->session()->get('matchmaking_room', ''))->lockForUpdate()->first();
+            if ($previous && $previous->players()->where('token', $request->session()->get('player_'.$previous->code, ''))->exists()) {
+                $previous->players()->where('token', $request->session()->get('player_'.$previous->code))->update(['queue_seen_at' => now()]);
+
+                return ['code' => $previous->code];
+            }
+            $room = null;
+            foreach (Room::where('is_public', true)->where('status', 'waiting')->orderBy('id')->lockForUpdate()->get() as $candidate) {
+                $this->pruneQueue($candidate);
+                if ($candidate->players()->count() < 3) {
+                    $room = $candidate;
+                    break;
+                }
+            }
+            if (! $room) {
+                do {
+                    $code = Str::upper(Str::random(6));
+                } while (Room::where('code', $code)->exists());
+                $room = Room::create(['code' => $code, 'is_public' => true]);
+            }
+            $player = $room->players()->create([
+                'name' => $data['name'], 'token' => Str::random(64),
+                'is_host' => ! $room->players()->exists(), 'queue_seen_at' => now(),
+            ]);
+            $request->session()->put('player_'.$room->code, $player->token);
+            $request->session()->put('matchmaking_room', $room->code);
+            if ($room->players()->count() === 3) {
+                $game->start($room);
+                $room->revision++;
+                $room->save();
+            }
+
+            return ['code' => $room->code];
+        });
+    }
+
+    private function pruneQueue(Room $room): void
+    {
+        foreach ($room->players()->where('queue_seen_at', '<', now()->subSeconds(90))->get() as $player) {
+            $player->delete();
+        }
+        if (! $room->players()->where('is_host', true)->exists()) {
+            $room->players()->orderBy('id')->first()?->update(['is_host' => true]);
+        }
+    }
+
     public function join(Request $request, string $code)
     {
         $data = $request->validate(['name' => 'required|string|max:24']);
@@ -36,6 +88,7 @@ class GameController extends Controller
             if ($room->players()->where('token', $request->session()->get('player_'.$code, ''))->exists()) {
                 return ['code' => $code];
             }
+            abort_if($room->is_public, 409, 'Per questo tavolo usa l’abbinamento automatico.');
             abort_if($room->status !== 'waiting', 409, 'La partita è già iniziata.');
             abort_if($room->players()->count() >= 8, 409, 'La stanza è piena: massimo 8 giocatori.');
             $player = $room->players()->create(['name' => $data['name'], 'token' => Str::random(64)]);
@@ -60,6 +113,11 @@ class GameController extends Controller
             // Read a consistent room/players snapshot so a concurrent new deal cannot leak hands.
             $room = Room::where('code', $code)->lockForUpdate()->firstOrFail();
             $me = $this->member($request, $room);
+            if ($room->is_public && $room->status === 'waiting') {
+                $me->update(['queue_seen_at' => now()]);
+                $this->pruneQueue($room);
+                $me->refresh();
+            }
             $game->expireTurn($room);
             $me->refresh();
             $seated = $room->players()->orderBy('id')->get();
@@ -85,7 +143,7 @@ class GameController extends Controller
             $winners = $showdown ? $game->winners($room, $eligible) : null;
 
             return response()->json([
-                'code' => $code, 'status' => $room->status, 'me' => $me->id,
+                'is_public' => $room->is_public, 'code' => $code, 'status' => $room->status, 'me' => $me->id,
                 'board' => $visible, 'revealed' => $room->revealed, 'players' => $players,
                 'winners' => $winners, 'hand_number' => $room->hand_number, 'revision' => $room->revision,
                 'betting' => $game->publicBetting($room, $me, $seated),
@@ -106,6 +164,9 @@ class GameController extends Controller
                 'reveal' => $game->reveal($room, $request->integer('expected_revealed', -1)),
                 'reset' => $game->reset($room),
             };
+            if ($room->is_public && $data['action'] === 'reset' && $room->players()->where('chips', '>', 0)->count() >= 3) {
+                $game->start($room);
+            }
             $room->revision++;
             $room->save();
 
@@ -150,6 +211,9 @@ class GameController extends Controller
                 $room->players()->orderBy('id')->first()->update(['is_host' => true]);
             }
             $request->session()->forget('player_'.$code);
+            if ($request->session()->get('matchmaking_room') === $code) {
+                $request->session()->forget('matchmaking_room');
+            }
 
             return ['ok' => true];
         });
