@@ -18,7 +18,7 @@ class BettingGame
         abort_unless($room->status === 'waiting', 409, 'La partita è già iniziata.');
         $players = $room->players()->orderBy('id')->get();
         $seated = $players->where('chips', '>', 0)->values();
-        abort_if($seated->count() < 2, 422, 'Servono almeno 2 giocatori con fiches.');
+        abort_if($seated->count() < 3, 422, 'Servono almeno 3 giocatori con fiches.');
         $deck = [];
         foreach (['denari', 'coppe', 'spade', 'bastoni'] as $suit) {
             foreach (range(2, 11) as $value) {

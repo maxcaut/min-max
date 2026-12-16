@@ -17,7 +17,7 @@ class BettingTest extends TestCase
 
     private array $players;
 
-    private function table(array $stacks = [1000, 1000]): void
+    private function table(array $stacks = [1000, 1000, 1000]): void
     {
         $this->room = Room::create(['code' => 'BET123']);
         $this->players = [];
@@ -107,6 +107,7 @@ class BettingTest extends TestCase
         $this->travel(30)->seconds();
         $this->bet(1, 'check', status: 409);
         $this->assertTrue($this->players[1]->fresh()->folded);
+        $this->bet(2, 'fold');
         $this->assertSame('finished', $this->room->fresh()->status);
         $this->asPlayer(0);
         $this->getJson('/api/rooms/BET123')->assertJsonPath('betting.timeout_events.0.player_id', $this->players[1]->id);
@@ -116,6 +117,7 @@ class BettingTest extends TestCase
     {
         $this->table();
         $this->bet(1, 'raise', 20);
+        $this->bet(2, 'call');
         $this->bet(0, 'call');
         $this->asPlayer(1);
         $this->getJson('/api/rooms/BET123')->assertJsonPath('revealed', 1)
@@ -127,20 +129,21 @@ class BettingTest extends TestCase
     {
         $this->table();
         $this->assertSame(990, $this->players[0]->fresh()->chips);
-        $this->assertSame(20, $this->room->players()->sum('committed'));
+        $this->assertSame(30, $this->room->players()->sum('committed'));
         $this->asPlayer(0);
         $this->postJson('/api/rooms/BET123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertStatus(409);
         $this->bet(0, 'check', status: 409);
         $this->bet(1, 'raise', 9, 422);
         $this->bet(1, 'raise', 1001, 422);
         $this->bet(1, 'raise', 20);
+        $this->bet(2, 'call');
         $this->bet(0, 'check', status: 422);
         $this->asPlayer(0);
         $this->postJson('/api/rooms/BET123/bet', ['action' => 'call', 'expected_revision' => 0])->assertStatus(409);
         $this->bet(0, 'call');
         $this->assertSame(1, $this->room->fresh()->revealed);
-        $this->assertSame(60, $this->room->players()->sum('committed'));
-        $this->assertSame(1940, $this->room->players()->sum('chips'));
+        $this->assertSame(90, $this->room->players()->sum('committed'));
+        $this->assertSame(2910, $this->room->players()->sum('chips'));
         $this->bet(0, 'call', status: 409);
     }
 
@@ -149,31 +152,32 @@ class BettingTest extends TestCase
         $this->table();
         $this->knownCards();
         $this->showdown();
-        $this->assertSame(2000, $this->room->players()->sum('chips'));
-        $this->assertSame(1000, $this->players[0]->fresh()->chips);
-        $this->assertSame(1000, $this->players[1]->fresh()->chips);
+        $this->assertSame(3000, $this->room->players()->sum('chips'));
+        $this->assertSame(1005, $this->players[0]->fresh()->chips);
+        $this->assertSame(1005, $this->players[1]->fresh()->chips);
         $pots = $this->room->fresh()->betting['pots'];
-        $this->assertSame(20, $pots[0]['amount']);
+        $this->assertSame(30, $pots[0]['amount']);
         $this->assertSame(['min', 'max'], array_column($pots[0]['awards'], 'kind'));
         $this->asPlayer(0);
         $this->postJson('/api/rooms/BET123/action', ['action' => 'reveal', 'expected_revealed' => 3])->assertStatus(409);
-        $this->assertSame(2000, $this->room->players()->sum('chips'));
+        $this->assertSame(3000, $this->room->players()->sum('chips'));
         $this->postJson('/api/rooms/BET123/action', ['action' => 'reset'])->assertOk();
         $this->assertSame(0, $this->room->players()->sum('committed'));
         $this->postJson('/api/rooms/BET123/action', ['action' => 'start'])->assertOk();
         $this->assertSame(2, $this->room->fresh()->hand_number);
         $this->assertSame($this->players[1]->id, $this->room->fresh()->betting['dealer']);
-        $this->assertSame($this->players[0]->id, $this->room->fresh()->betting['actor']);
+        $this->assertSame($this->players[2]->id, $this->room->fresh()->betting['actor']);
     }
 
     public function test_fold_awards_immediately_refunds_uncalled_and_keeps_cards_private(): void
     {
         $this->table();
         $this->bet(1, 'raise', 50);
+        $this->bet(2, 'fold');
         $this->bet(0, 'fold');
         $this->assertSame('finished', $this->room->fresh()->status);
         $this->assertSame(990, $this->players[0]->fresh()->chips);
-        $this->assertSame(1010, $this->players[1]->fresh()->chips);
+        $this->assertSame(1020, $this->players[1]->fresh()->chips);
         $this->asPlayer(0);
         $this->getJson('/api/rooms/BET123')->assertJsonPath('players.1.hand', null)->assertJsonPath('board', [])->assertJsonPath('betting.uncontested', true)->assertJsonPath('betting.refunds.0.amount', 50);
     }
@@ -222,25 +226,26 @@ class BettingTest extends TestCase
 
     public function test_all_in_with_insufficient_call_creates_no_negative_balance(): void
     {
-        $this->table([1000, 60]);
+        $this->table([1000, 60, 1000]);
         $this->knownCards();
         $this->bet(1, 'all_in');
+        $this->bet(2, 'call');
         $this->bet(0, 'call');
         $this->showdown();
-        $this->assertSame(1060, $this->room->players()->sum('chips'));
-        $this->assertSame(120, $this->room->fresh()->betting['pots'][0]['amount']);
+        $this->assertSame(2060, $this->room->players()->sum('chips'));
+        $this->assertSame(180, $this->room->fresh()->betting['pots'][0]['amount']);
     }
 
     public function test_zero_stack_spectators_and_short_ante_are_supported(): void
     {
-        $this->table([1000, 5, 0]);
+        $this->table([1000, 5, 0, 5]);
         $this->knownCards();
         $this->assertSame('finished', $this->room->fresh()->status);
         $this->asPlayer(2);
         $this->getJson('/api/rooms/BET123')->assertJsonPath('players.2.in_hand', false)->assertJsonPath('players.2.hand', [])->assertJsonPath('players.2.total', null);
         $this->showdown();
-        $this->assertSame(1005, $this->room->players()->sum('chips'));
-        $this->assertSame(10, $this->room->fresh()->betting['pots'][0]['amount']);
+        $this->assertSame(1010, $this->room->players()->sum('chips'));
+        $this->assertSame(15, $this->room->fresh()->betting['pots'][0]['amount']);
         $this->assertSame(5, $this->room->fresh()->betting['refunds'][0]['amount']);
     }
 
@@ -320,8 +325,8 @@ class BettingTest extends TestCase
         $this->postJson('/api/rooms/BET123/bet', ['action' => 'raise', 'amount' => -10, 'expected_revision' => $this->room->revision])->assertUnprocessable();
         $this->flushSession();
         $this->postJson('/api/rooms/BET123/bet', ['action' => 'all_in', 'expected_revision' => $this->room->revision])->assertNotFound();
-        $this->assertSame(1980, $this->room->players()->sum('chips'));
-        $this->assertSame(20, $this->room->players()->sum('committed'));
+        $this->assertSame(2970, $this->room->players()->sum('chips'));
+        $this->assertSame(30, $this->room->players()->sum('committed'));
     }
 
     public function test_a_second_hand_keeps_the_previous_winnings(): void
@@ -329,11 +334,11 @@ class BettingTest extends TestCase
         $this->table();
         $this->knownCards(true);
         $this->showdown();
-        $this->assertSame([1010, 990], array_map(fn ($p) => $p->fresh()->chips, $this->players));
+        $this->assertSame([1020, 990, 990], array_map(fn ($p) => $p->fresh()->chips, $this->players));
         $this->asPlayer(0);
         $this->postJson('/api/rooms/BET123/action', ['action' => 'reset'])->assertOk();
         $this->postJson('/api/rooms/BET123/action', ['action' => 'start'])->assertOk();
-        $this->assertSame([1000, 980], array_map(fn ($p) => $p->fresh()->chips, $this->players));
+        $this->assertSame([1010, 980, 980], array_map(fn ($p) => $p->fresh()->chips, $this->players));
     }
 
     public function test_eight_player_simulations_conserve_every_chip(): void

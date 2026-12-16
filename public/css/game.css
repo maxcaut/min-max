@@ -183,3 +183,37 @@
 /* Game name fits the header on small screens. */
 .brand-name{line-height:1.15}
 @media(max-width:640px){.site-header .brand{font-size:19px;letter-spacing:-.7px;min-width:0}.brand-name{max-width:145px}.brand-mark{flex-shrink:0}footer{flex-wrap:wrap}.footer-brand{font-size:20px}}
+
+/* Il tavolo occupa il centro della stanza; la mano resta sotto. */
+.in-room .table-panel{grid-column:1 / 3;grid-row:1;min-height:320px;padding:24px 32px;border:5px solid #a87d45;border-radius:48px;background:radial-gradient(ellipse at 50% 40%,#376c53 0%,#163f34 75%);box-shadow:0 10px 24px #10382d26,inset 0 0 0 2px #e6ca8266,inset 0 0 32px #071f2660}
+.in-room .table-heading{font-size:12px}
+.in-room .table-heading .eyebrow{font-size:11px;letter-spacing:1.5px}
+.in-room .table-cards{margin:22px 0;gap:22px}
+.in-room .table-cards>.playing-card{width:110px;height:165px}
+.in-room .hand-panel{grid-column:1 / 3;grid-row:2;padding:12px 20px}
+.in-room .hand-cards{margin:10px 0}
+.in-room .players-panel{grid-row:1 / 4}
+.in-room .action-dock{grid-row:3}
+.in-room #game-action:disabled{cursor:not-allowed}
+@media(max-width:1100px){
+ .in-room .players-panel{grid-row:3}
+ .in-room .action-dock{grid-row:4}
+}
+@media(max-width:640px){
+ .in-room .table-panel{padding:16px 14px;min-height:260px;border-width:4px;border-radius:32px}
+ .in-room #table-phase{display:inline;font-size:8px;letter-spacing:.7px}
+ .in-room .table-heading{justify-content:space-between;font-size:9px}
+ .in-room .pot-display{margin-top:10px}
+ .in-room .pot-display strong{font-size:26px}
+ .in-room .table-cards{gap:14px;margin:18px 0}
+ .in-room .table-cards>.playing-card{width:clamp(68px,21vw,100px);height:clamp(105px,32vw,150px)}
+ .in-room .table-cards .playing-card.back span{font-size:24px;padding:9px}
+ .in-room .table-cards .playing-card .card-corner{font-size:18px}
+ .in-room .table-cards .playing-card .suit-name{font-size:7px}
+ .in-room .table-panel>.button{width:auto;padding:10px 20px;font-size:12px}
+ .in-room .hand-panel{padding:10px 14px}
+ .in-room .hand-heading{flex-direction:row;justify-content:space-between;min-height:30px}
+ .in-room .hand-heading h2{font-size:16px}
+ .in-room .hand-cards{margin:8px 0}
+ .in-room #room[data-status="finished"] .action-dock{grid-row:4}
+}

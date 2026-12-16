@@ -75,12 +75,19 @@ class GameTest extends TestCase
         $this->assertCount(27, array_unique(array_map(fn ($c) => $c['suit'].$c['value'], $cards)));
     }
 
-    public function test_host_only_and_two_players_required(): void
+    public function test_host_only_and_three_funded_players_required(): void
     {
         [$room,$p] = $this->setupRoom(1);
         $this->login($room, $p[0]);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertStatus(422);
         $guest = $room->players()->create(['name' => 'Guest', 'token' => 'guest']);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertStatus(422);
+        $third = $room->players()->create(['name' => 'Third', 'token' => 'third', 'chips' => 0]);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertStatus(422);
+        $this->assertSame('waiting', $room->fresh()->status);
+        $this->assertSame(0, $room->players()->sum('committed'));
+        $third->update(['chips' => 1000]);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertOk();
         $this->login($room, $guest);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertForbidden();
     }
@@ -93,7 +100,7 @@ class GameTest extends TestCase
 
     public function test_reveal_discards_every_matching_card_and_detects_bingo(): void
     {
-        [$room,$p] = $this->setupRoom();
+        [$room,$p] = $this->setupRoom(3);
         $card = fn ($v, $s = 'denari') => ['value' => $v, 'suit' => $s];
         $this->login($room, $p[0]);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertOk();
