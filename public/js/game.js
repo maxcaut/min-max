@@ -1,0 +1,79 @@
+'use strict';
+const $ = id => document.getElementById(id);
+let roomCode = location.pathname.match(/^\/stanza\/([A-Z0-9]{6})$/)?.[1] || null;
+let current = null, pendingMode = 'create', pendingCode = '', pollTimer, busy = false, renderedState = '';
+const nameDialog = $('name-dialog');
+function notify(message) { $('toast').textContent = message; $('toast').hidden = false; clearTimeout(notify.timer); notify.timer = setTimeout(() => $('toast').hidden = true, 5000); }
+async function api(path, body) {
+ const response = await fetch('/api/rooms' + path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content }, ...(body === undefined ? {} : {body: JSON.stringify(body)}) });
+ let data; try { data = await response.json(); } catch { data = {}; }
+ if (!response.ok) { const error = new Error(response.status === 404 ? 'Stanza non trovata oppure accesso da confermare.' : response.status === 419 ? 'La sessione è scaduta. Ricarica la pagina e riprova.' : response.status === 429 ? 'Troppe richieste: attendi un momento e riprova.' : Object.values(data.errors || {}).flat()[0] || data.message || 'Il tavolo non risponde. Riprova tra poco.'); error.status = response.status; throw error; }
+ return data;
+}
+function openName(mode, code = '') { pendingMode = mode; pendingCode = code; $('name-error').textContent = ''; $('name-submit').textContent = mode === 'create' ? 'Crea il tavolo' : 'Prendi posto'; $('name-description').textContent = mode === 'create' ? 'Scegli il nome che vedranno i tuoi amici.' : `Stai per entrare nella stanza ${code}.`; if (!nameDialog.open) nameDialog.showModal(); }
+$('create-open').addEventListener('click', () => openName('create'));
+$('join-form').addEventListener('submit', event => { event.preventDefault(); const code = $('room-code').value.trim().toUpperCase(); if (/^[A-Z0-9]{6}$/.test(code)) openName('join', code); });
+$('room-code').addEventListener('input', event => { event.target.value = event.target.value.replace(/[^a-z0-9]/gi, '').toUpperCase(); });
+$('name-form').addEventListener('submit', async event => {
+ event.preventDefault(); const name = $('player-name').value.trim(); if (!name) { $('name-error').textContent = 'Scrivi il tuo nome per entrare.'; return; }
+ $('name-submit').disabled = true; $('name-error').textContent = '';
+ try { const result = await api(pendingMode === 'create' ? '' : `/${pendingCode}/join`, { name }); nameDialog.close(); location.assign('/stanza/' + result.code); }
+ catch (error) { $('name-error').textContent = error.message; }
+ finally { $('name-submit').disabled = false; }
+});
+$('rules-open').addEventListener('click', () => $('rules-dialog').showModal());
+document.querySelectorAll('.close-dialog').forEach(button => button.addEventListener('click', () => button.closest('dialog').close()));
+document.querySelector('.close-rules').addEventListener('click', () => $('rules-dialog').close());
+nameDialog.addEventListener('close', () => { if (roomCode && !current) { $('home').hidden = false; $('room').hidden = true; $('room-code').value = roomCode; } });
+function node(tag, className, text) { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; }
+function card(data, discarded = false) {
+ const element = node('div', 'playing-card' + (!data ? ' back' : discarded ? ' discarded' : ''));
+ if (!data) { element.setAttribute('aria-label', 'Carta coperta'); const mark = node('span', '', 'min'); mark.append(document.createElement('br'), document.createTextNode('max')); element.append(mark); return element; }
+ const rank = ({11:'A',10:'R',9:'C',8:'F'})[data.value] || String(data.value);
+ element.setAttribute('aria-label', `${({11:'Asso',10:'Re',9:'Cavallo',8:'Fante'})[data.value] || data.value} di ${data.suit}, valore ${data.value}${discarded ? ', scartata' : ''}`);
+ element.append(node('span', 'card-corner', rank), node('span','card-corner corner-bottom',rank));
+ const svg = document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.classList.add('suit-large'); svg.setAttribute('aria-hidden','true'); const use = document.createElementNS('http://www.w3.org/2000/svg','use'); use.setAttribute('href', '#' + data.suit); svg.append(use); element.append(svg, node('span','suit-name',data.suit.toUpperCase()));
+ if (discarded) element.append(node('span','discard-label','SCARTATA'));
+ return element;
+}
+function render(state) {
+ const fingerprint = JSON.stringify(state); if (fingerprint === renderedState) return; renderedState = fingerprint; current = state;
+ $('home').hidden = true; $('room').hidden = false; $('invite-code').textContent = state.code; $('player-count').textContent = `${state.players.length} / 8`;
+ const me = state.players.find(p => p.id === state.me); const waiting = state.status === 'waiting', finished = state.status === 'finished';
+ $('reveal-count').textContent = `${state.revealed} / 3 carte scoperte`; $('table-phase').textContent = waiting ? 'LA SERATA STA PER INIZIARE' : finished ? 'LE CARTE HANNO PARLATO' : 'UNA CARTA ALLA VOLTA';
+ $('board-cards').replaceChildren(...Array.from({length:3}, (_,i) => card(state.board[i])));
+ $('hand-cards').replaceChildren(...(me.hand?.length ? me.hand : [null,null,null]).map(c => card(c, c && state.board.some(b => b.value === c.value))));
+ $('my-total').textContent = waiting ? '—' : me.total;
+ $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : 'Totale = carte scoperte a terra + carte non scartate nella tua mano.';
+ $('table-message').textContent = waiting ? (state.players.length < 2 ? 'Invita almeno un amico per iniziare la partita.' : me.host ? 'La compagnia è pronta? Puoi distribuire le carte.' : 'Aspettiamo che chi ha creato la stanza distribuisca le carte.') : finished ? 'Mano conclusa. Ecco chi ha vinto.' : me.host ? 'Scopri la prossima carta: gli scarti sono automatici.' : 'Chi ha creato la stanza scoprirà la prossima carta.';
+ const action = $('game-action'); action.hidden = !me.host; action.disabled = busy || (waiting && state.players.length < 2); action.textContent = waiting ? 'Distribuisci le carte' : finished ? 'Un’altra mano' : `Scopri la ${['prima','seconda','terza'][state.revealed]} carta`;
+ $('leave-button').hidden = !waiting;
+ $('players-list').replaceChildren(...state.players.map((p,i) => { const row = node('div','player-row'); row.append(node('span','avatar',Array.from(p.name)[0].toLocaleUpperCase())); const label = node('div','player-name',p.name + (p.id === state.me ? ' (tu)' : '')); label.append(node('small','',p.host ? 'CAPOTAVOLO' : waiting ? 'AL TAVOLO' : `${p.count} carte in mano`)); row.append(label); if (finished) row.append(node('span','player-score',p.total)); return row; }));
+ $('results').replaceChildren();
+ if (state.winners) {
+  const bingo = state.winners.bingo.length > 0;
+  for (const [type,label] of bingo ? [['bingo','Bingo!']] : [['min','Minimo'],['max','Massimo']]) {
+   const ids = state.winners[type]; const row = node('div','result-line'); row.append(node('strong','',label),node('span','',state.players.filter(p => ids.includes(p.id)).map(p => `${p.name}${type !== 'bingo' ? ` · ${p.total} punti` : ''}`).join(' / '))); $('results').append(row);
+  }
+  const details = node('details','result-line'); details.append(node('summary','','Mostra le mani finali'));
+  state.players.forEach(p => { const group = node('div'); group.append(node('strong','',p.name)); const hand = node('div','hand-cards'); hand.append(...p.hand.map(c => card(c,state.board.some(b => b.value === c.value)))); group.append(hand); details.append(group); }); $('results').append(details);
+ }
+}
+async function poll(initial = false) {
+ clearTimeout(pollTimer); if (!roomCode) return;
+ try { const state = await api('/' + roomCode); render(state); $('connection-status').textContent = 'Tavolo sincronizzato'; }
+ catch(error) { if (initial && error.status === 404) { openName('join', roomCode); return; } $('connection-status').textContent = 'Connessione interrotta · riprovo…'; if (initial) notify(error.message); }
+ pollTimer = setTimeout(() => poll(), document.hidden ? 12000 : 2500);
+}
+$('game-action').addEventListener('click', async () => {
+ if (busy || !current) return; busy = true; $('game-action').disabled = true;
+ try { await api(`/${roomCode}/action`, {action:current.status === 'waiting' ? 'start' : current.status === 'finished' ? 'reset' : 'reveal', expected_revealed:current.revealed}); await poll(); }
+ catch(error) { notify(error.message); }
+ finally { busy = false; renderedState = ''; if(current) render(current); }
+});
+$('leave-button').addEventListener('click', async () => { if(busy) return; busy=true; try { await api(`/${roomCode}/leave`,{}); location.assign('/'); } catch(error) { notify(error.message); } finally { busy=false; } });
+async function copy(text) { try { await navigator.clipboard.writeText(text); notify('Copiato! Condividilo con i tuoi amici.'); } catch { notify('Codice stanza: ' + roomCode); } }
+$('copy-code').addEventListener('click', () => copy(roomCode));
+$('share-room').addEventListener('click', async () => { const url=location.origin+'/stanza/'+roomCode; if(navigator.share) { try { await navigator.share({title:'Una mano a Min-Max?',text:`Entra nella mia stanza con il codice ${roomCode}`,url}); } catch(error) { if(error.name!=='AbortError') await copy(url); } } else await copy(url); });
+document.addEventListener('visibilitychange', () => { if(!document.hidden && roomCode && current) poll(); });
+if(roomCode) { $('home').hidden=true; $('room').hidden=false; poll(true); }
