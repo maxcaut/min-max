@@ -156,7 +156,11 @@ function renderBetting(state, me) {
  $('raise-limit').textContent = `Minimo ${chips(betting.min_raise_to)} · massimo ${chips(betting.max_raise_to)}. Il totale include le fiches già puntate in questo giro.`;
 }
 function renderResults(state) {
- const results = $('results'); results.replaceChildren();
+ const results = $('results');
+ const showdownKey = `${state.code}:${state.hand_number}`;
+ const previousShowdown = results.querySelector('details');
+ const showdownOpen = previousShowdown?.dataset.hand === showdownKey && previousShowdown.open;
+ results.replaceChildren();
  if (state.status !== 'finished') return;
  const labels = {min:'Minimo',max:'Massimo',bingo:'Bingo',uncontested:'Ultimo in gioco',sole_eligible:'Unico avente diritto'};
  state.betting.pots.forEach((pot,i) => {
@@ -172,6 +176,8 @@ function renderResults(state) {
  if (state.betting.refunds.length) { const refunds = node('div','result-line'); refunds.textContent = 'Restituite le fiches non chiamate: ' + state.betting.refunds.map(r => `${state.players.find(p => p.id === r.player_id)?.name} +${chips(r.amount)}`).join(' / '); results.append(refunds); }
  if (state.revealed === 4) {
   const details = node('details','result-line'); details.append(node('summary','','Mostra le mani allo showdown'));
+  details.dataset.hand = showdownKey;
+  details.open = Boolean(showdownOpen);
   state.players.filter(p => p.in_hand && !p.folded && p.hand).forEach(p => {
    const group = node('div'); group.append(node('strong','',`${p.name} · totale ${p.total}`));
    const hand = node('div','hand-cards'); hand.append(...p.hand.map(c => card(c,state.board.some(b => b.value === c.value)))); group.append(hand); details.append(group);
