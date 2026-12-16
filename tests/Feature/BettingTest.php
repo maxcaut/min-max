@@ -48,7 +48,7 @@ class BettingTest extends TestCase
 
     private function knownCards(bool $bingo = false): void
     {
-        $this->room->update(['board' => array_map($this->card(...), [2, 3, 4])]);
+        $this->room->update(['board' => array_map($this->card(...), [2, 3, 4, 2])]);
         $values = [$bingo ? [2, 3, 4] : [5, 6, 7], [8, 9, 10], [11, 5, 6]];
         foreach ($this->players as $i => $player) {
             if ($player->fresh()->in_hand) {
@@ -64,7 +64,14 @@ class BettingTest extends TestCase
             if ($this->room->status === 'finished') {
                 return;
             }
-            if ($this->room->betting['phase'] === 'betting') {
+            if ($this->room->betting['phase'] === 'declaration') {
+                foreach ($this->players as $index => $player) {
+                    if ($player->fresh()->in_hand && ! $player->fresh()->folded && ! isset($this->room->fresh()->betting['declarations'][$player->id])) {
+                        $this->asPlayer($index);
+                        $this->postJson('/api/rooms/BET123/declare', ['choice' => $index === 0 || $index === 2 ? 'min' : 'max'])->assertOk();
+                    }
+                }
+            } elseif ($this->room->betting['phase'] === 'betting') {
                 $actor = $this->room->players()->findOrFail($this->room->betting['actor']);
                 $index = array_search($actor->id, array_map(fn ($p) => $p->id, $this->players), true);
                 $this->bet($index, $actor->round_bet < $this->room->betting['current_bet'] ? 'call' : 'check');
@@ -74,6 +81,69 @@ class BettingTest extends TestCase
             }
         }
         $this->fail('La mano non termina.');
+    }
+
+    public function test_declarations_are_required_and_cannot_be_changed_or_made_by_folded_players(): void
+    {
+        $this->table();
+        $this->knownCards();
+        $this->asPlayer(0);
+        $this->postJson('/api/rooms/BET123/declare', ['choice' => 'min'])->assertStatus(409);
+        $this->bet(1, 'fold');
+        while ($this->room->fresh()->betting['phase'] === 'betting') {
+            $actor = $this->room->fresh()->betting['actor'];
+            $this->bet($actor === $this->players[0]->id ? 0 : 2, 'check');
+        }
+        $this->assertSame(4, $this->room->fresh()->revealed);
+        $this->assertSame('playing', $this->room->fresh()->status);
+        $this->asPlayer(1);
+        $this->postJson('/api/rooms/BET123/declare', ['choice' => 'min'])->assertStatus(409);
+        $this->asPlayer(0);
+        $this->postJson('/api/rooms/BET123/declare', ['choice' => 'both'])->assertStatus(422);
+        $this->postJson('/api/rooms/BET123/declare', ['choice' => 'min'])->assertOk();
+        $this->postJson('/api/rooms/BET123/declare', ['choice' => 'max'])->assertStatus(409);
+        $this->assertSame('playing', $this->room->fresh()->status);
+        $this->asPlayer(2);
+        $this->postJson('/api/rooms/BET123/declare', ['choice' => 'max'])->assertOk();
+        $this->assertSame('betting', $this->room->fresh()->betting['phase']);
+        $this->assertSame([], $this->room->fresh()->betting['pots']);
+        $this->bet(2, 'raise', 20);
+        $this->bet(0, 'call');
+        $this->assertSame(70, array_sum(array_column($this->room->fresh()->betting['pots'], 'amount')));
+        $this->assertSame(3000, (int) $this->room->players()->sum('chips'));
+        $this->assertSame(4, $this->room->fresh()->revealed);
+        $this->assertSame('finished', $this->room->fresh()->status);
+    }
+
+    public function test_two_players_choosing_the_same_category_have_one_winner_even_on_equal_totals(): void
+    {
+        foreach (['min', 'max'] as $choice) {
+            foreach ([false, true] as $tied) {
+                $this->table();
+                $this->knownCards();
+                if ($tied) {
+                    $this->players[2]->update(['hand' => $this->players[0]->fresh()->hand]);
+                }
+                $this->bet(1, 'fold');
+                while ($this->room->fresh()->betting['phase'] === 'betting') {
+                    $actor = $this->room->fresh()->betting['actor'];
+                    $this->bet($actor === $this->players[0]->id ? 0 : 2, 'check');
+                }
+                foreach ([0, 2] as $index) {
+                    $this->asPlayer($index);
+                    $this->postJson('/api/rooms/BET123/declare', ['choice' => $choice])->assertOk();
+                }
+                $this->showdown();
+                $pot = $this->room->fresh()->betting['pots'][0];
+                $this->assertCount(1, $pot['awards']);
+                $this->assertSame(30, $pot['awards'][0]['amount']);
+                $this->assertSame($choice, $pot['awards'][0]['kind']);
+                $winner = $tied || $choice === 'max' ? 2 : 0;
+                $this->assertSame($this->players[$winner]->id, $pot['awards'][0]['player_id']);
+                $this->assertSame(3000, (int) $this->room->players()->sum('chips'));
+                $this->room->delete();
+            }
+        }
     }
 
     public function test_turn_expires_after_thirty_seconds_and_is_visible_to_others(): void
@@ -147,7 +217,7 @@ class BettingTest extends TestCase
         $this->bet(0, 'call', status: 409);
     }
 
-    public function test_three_rounds_split_pot_and_preserve_chips_between_hands(): void
+    public function test_five_rounds_split_pot_and_preserve_chips_between_hands(): void
     {
         $this->table();
         $this->knownCards();
@@ -240,7 +310,7 @@ class BettingTest extends TestCase
     {
         $this->table([1000, 5, 0, 5]);
         $this->knownCards();
-        $this->assertSame('finished', $this->room->fresh()->status);
+        $this->assertSame('declaration', $this->room->fresh()->betting['phase']);
         $this->asPlayer(2);
         $this->getJson('/api/rooms/BET123')->assertJsonPath('players.2.in_hand', false)->assertJsonPath('players.2.hand', [])->assertJsonPath('players.2.total', null);
         $this->showdown();
@@ -261,7 +331,7 @@ class BettingTest extends TestCase
         $this->bet(0, 'call');
         $this->showdown();
         $this->assertSame(33, $this->room->players()->sum('chips'));
-        $this->assertSame([10, 12, 11], array_map(fn ($p) => $p->fresh()->chips, $this->players));
+        $this->assertSame([8, 16, 9], array_map(fn ($p) => $p->fresh()->chips, $this->players));
     }
 
     public function test_folded_player_cannot_win_bingo_or_see_other_folded_hands(): void
@@ -355,7 +425,11 @@ class BettingTest extends TestCase
             $game->start($room);
             $room->save();
             for ($step = 0; $step < 200 && $room->status !== 'finished'; $step++) {
-                if ($room->betting['phase'] === 'reveal') {
+                if ($room->betting['phase'] === 'declaration') {
+                    foreach ($room->players()->where('in_hand', true)->where('folded', false)->get() as $player) {
+                        $game->declare($room, $player, $random->getInt(0, 1) ? 'min' : 'max');
+                    }
+                } elseif ($room->betting['phase'] === 'reveal') {
                     $game->reveal($room, $room->revealed);
                 } else {
                     $players = $room->players()->get();

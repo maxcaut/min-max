@@ -29,7 +29,7 @@ class BettingGame
         shuffle($deck);
         $previousDealer = $room->betting['dealer'] ?? null;
         $dealer = $previousDealer ? $this->orderedAfter($seated, $previousDealer)->first()->id : $seated->first()->id;
-        $room->board = array_splice($deck, 0, 3);
+        $room->board = array_splice($deck, 0, 4);
         $room->status = 'playing';
         $room->revealed = 0;
         $room->hand_number++;
@@ -87,7 +87,11 @@ class BettingGame
     private function autoReveal(Room $room): void
     {
         if ($room->status === 'playing' && ($room->betting['phase'] ?? '') === 'reveal') {
-            $this->reveal($room, $room->revealed);
+            if ($room->revealed === 4) {
+                $this->settle($room, $room->players()->orderBy('id')->get());
+            } else {
+                $this->reveal($room, $room->revealed);
+            }
         }
     }
 
@@ -200,8 +204,14 @@ class BettingGame
         abort_unless($expected === $room->revealed, 409, 'Il tavolo è cambiato. Riprova.');
         $room->revealed++;
         $players = $room->players()->orderBy('id')->get();
-        if ($room->revealed === 3) {
-            $this->settle($room, $players);
+        if ($room->revealed === 4) {
+            $state = $room->betting;
+            $state['phase'] = 'declaration';
+            $state['actor'] = null;
+            $state['pending'] = [];
+            $state['turn_deadline'] = null;
+            $state['declarations'] = [];
+            $room->betting = $state;
         } else {
             $this->openRound($room, $players);
         }
@@ -226,12 +236,40 @@ class BettingGame
         }
     }
 
+    public function declare(Room $room, Player $player, string $choice): void
+    {
+        abort_unless($room->status === 'playing' && ($room->betting['phase'] ?? '') === 'declaration', 409, 'Non è il momento di dichiarare.');
+        abort_unless($player->in_hand && ! $player->folded, 409, 'Non sei più in gioco.');
+        abort_unless(in_array($choice, ['min', 'max'], true), 422, 'Scegli minima o massima.');
+        $state = $room->betting;
+        abort_if(isset($state['declarations'][$player->id]), 409, 'Hai già dichiarato.');
+        $state['declarations'][$player->id] = $choice;
+        $room->betting = $state;
+        $players = $room->players()->orderBy('id')->get();
+        if ($this->contenders($players)->every(fn ($p) => isset($state['declarations'][$p->id]))) {
+            $this->openRound($room, $players);
+        }
+    }
+
     public function winners(Room $room, Collection $players): array
     {
         $scores = $players->mapWithKeys(fn ($p) => [$p->id => $this->score($room, $p)]);
-        $bingo = $players->filter(fn ($p) => $this->isBingo($room, $p))->pluck('id')->values()->all();
+        $choices = $room->betting['declarations'] ?? [];
+        $sameChoiceDuel = $players->count() === 2 && count(array_unique(array_map(fn ($p) => $choices[$p->id] ?? null, $players->all()))) === 1;
+        $bingo = $sameChoiceDuel ? [] : $players->filter(fn ($p) => $this->isBingo($room, $p))->pluck('id')->values()->all();
+        $result = ['bingo' => $bingo, 'min' => [], 'max' => []];
+        if ($bingo) {
+            return $result;
+        }
+        foreach (['min', 'max'] as $kind) {
+            $candidates = $players->filter(fn ($p) => ($choices[$p->id] ?? null) === $kind);
+            $target = $kind === 'min' ? $candidates->min(fn ($p) => $scores[$p->id]) : $candidates->max(fn ($p) => $scores[$p->id]);
+            $tied = $candidates->filter(fn ($p) => $scores[$p->id] === $target);
+            // In a same-choice duel, seat order after the dealer breaks equal totals.
+            $result[$kind] = ($sameChoiceDuel ? $this->orderedAfter($tied, $room->betting['dealer'])->take(1) : $tied)->pluck('id')->values()->all();
+        }
 
-        return ['bingo' => $bingo, 'min' => $bingo ? [] : $players->filter(fn ($p) => $scores[$p->id] === $scores->min())->pluck('id')->values()->all(), 'max' => $bingo ? [] : $players->filter(fn ($p) => $scores[$p->id] === $scores->max())->pluck('id')->values()->all()];
+        return $result;
     }
 
     public function score(Room $room, Player $player): int
@@ -243,15 +281,20 @@ class BettingGame
 
     public function isBingo(Room $room, Player $player): bool
     {
-        if ($room->revealed !== 3) {
+        if ($room->revealed !== 4) {
             return false;
         }
         $hand = array_column($player->hand ?? [], 'value');
         $board = array_column($room->board ?? [], 'value');
-        sort($hand);
-        sort($board);
+        foreach ($hand as $value) {
+            $index = array_search($value, $board, true);
+            if ($index === false) {
+                return false;
+            }
+            unset($board[$index]);
+        }
 
-        return count($hand) === 3 && $hand === $board;
+        return count($hand) === 3;
     }
 
     private function award(int $amount, array $ids, string $kind, Room $room, Collection $players): array
@@ -294,8 +337,8 @@ class BettingGame
             } else {
                 $winners = $this->winners($room, $eligible);
                 $awards = $winners['bingo'] ? $this->award($amount, $winners['bingo'], 'bingo', $room, $players) : array_merge(
-                    $this->award(intdiv($amount + 1, 2), $winners['min'], 'min', $room, $players),
-                    $this->award(intdiv($amount, 2), $winners['max'], 'max', $room, $players)
+                    $this->award($winners['max'] ? intdiv($amount + 1, 2) : $amount, $winners['min'], 'min', $room, $players),
+                    $this->award($winners['min'] ? intdiv($amount, 2) : $amount, $winners['max'], 'max', $room, $players)
                 );
             }
             $pots[] = ['amount' => $amount, 'eligible' => $eligible->pluck('id')->all(), 'winners' => $winners, 'awards' => $awards];
@@ -331,6 +374,8 @@ class BettingGame
         $awards = collect($state['pots'] ?? [])->flatMap(fn ($pot) => $pot['awards']);
 
         return [
+            'declarations' => $state['declarations'] ?? [],
+            'can_declare' => $phase === 'declaration' && $me->in_hand && ! $me->folded && ! isset($state['declarations'][$me->id]),
             'phase' => $phase, 'actor' => $state['actor'] ?? null, 'dealer' => $state['dealer'] ?? null,
             'pot' => $players->sum('committed'), 'ante' => self::ANTE, 'current_bet' => $currentBet,
             'to_call' => $toCall, 'min_raise_to' => $this->minimumRaiseTo(['current_bet' => $currentBet, 'min_raise' => $state['min_raise'] ?? self::MIN_BET]),

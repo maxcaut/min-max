@@ -71,8 +71,8 @@ class GameTest extends TestCase
         foreach ($room->players as $player) {
             $cards = array_merge($cards, $player->hand);
         }
-        $this->assertCount(27, $cards);
-        $this->assertCount(27, array_unique(array_map(fn ($c) => $c['suit'].$c['value'], $cards)));
+        $this->assertCount(28, $cards);
+        $this->assertCount(28, array_unique(array_map(fn ($c) => $c['suit'].$c['value'], $cards)));
     }
 
     public function test_host_only_and_three_funded_players_required(): void
@@ -104,7 +104,7 @@ class GameTest extends TestCase
         $card = fn ($v, $s = 'denari') => ['value' => $v, 'suit' => $s];
         $this->login($room, $p[0]);
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertOk();
-        $room->update(['board' => [$card(2), $card(2, 'coppe'), $card(11)]]);
+        $room->update(['board' => [$card(2), $card(2, 'coppe'), $card(11), $card(2, 'bastoni')]]);
         $p[0]->update(['hand' => [$card(2, 'spade'), $card(2, 'bastoni'), $card(11, 'spade')]]);
         $p[1]->update(['hand' => [$card(3), $card(4), $card(10)]]);
         $this->login($room, $p[0]);
@@ -113,6 +113,14 @@ class GameTest extends TestCase
         $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertStatus(409);
         $this->closeBettingRound($room);
         $this->login($room, $p[0]);
+        $this->closeBettingRound($room);
+        $this->login($room, $p[0]);
+        $this->closeBettingRound($room);
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('betting.phase', 'declaration')->assertJsonPath('players.1.hand', null);
+        foreach ($p as $index => $player) {
+            $this->login($room, $player);
+            $this->postJson('/api/rooms/ABC123/declare', ['choice' => $index === 0 ? 'min' : 'max'])->assertOk();
+        }
         $this->closeBettingRound($room);
         $this->login($room, $p[0]);
         $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'finished')->assertJsonPath('players.0.total', 0)->assertJsonPath('players.1.total', 17)->assertJsonPath('winners.bingo.0', $p[0]->id)->assertJsonCount(3, 'players.1.hand');
@@ -124,12 +132,12 @@ class GameTest extends TestCase
     {
         [$room,$p] = $this->setupRoom();
         $card = fn ($v) => ['value' => $v, 'suit' => 'coppe'];
-        $room->update(['status' => 'finished', 'revealed' => 3, 'board' => [$card(2), $card(2), $card(3)]]);
+        $room->update(['status' => 'finished', 'revealed' => 4, 'board' => [$card(2), $card(2), $card(3), $card(4)], 'betting' => ['declarations' => [$p[0]->id => 'min', $p[1]->id => 'max']]]);
         foreach ($p as $player) {
             $player->update(['in_hand' => true, 'hand' => [$card(2), $card(3), $card(3)]]);
         }
         $this->login($room, $p[0]);
-        $this->getJson('/api/rooms/ABC123')->assertJsonPath('winners.bingo', [])->assertJsonCount(2, 'winners.min')->assertJsonCount(2, 'winners.max');
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('winners.bingo', [])->assertJsonCount(1, 'winners.min')->assertJsonCount(1, 'winners.max');
     }
 
     public function test_joining_started_game_is_rejected(): void

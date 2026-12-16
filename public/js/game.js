@@ -85,20 +85,20 @@ function render(state) {
  const waiting = state.status === 'waiting', finished = state.status === 'finished';
  const betting = state.betting, actor = state.players.find(p => p.id === betting.actor);
  const funded = state.players.filter(p => p.chips > 0).length;
- $('reveal-count').textContent = `${state.revealed} / 3 carte scoperte`;
- $('table-phase').textContent = waiting ? 'LA SERATA STA PER INIZIARE' : finished ? 'LE CARTE HANNO PARLATO' : betting.phase === 'betting' ? 'È IL MOMENTO DI PUNTARE' : 'UNA CARTA ALLA VOLTA';
+ $('reveal-count').textContent = `${state.revealed} / 4 carte scoperte`;
+ $('table-phase').textContent = waiting ? 'LA SERATA STA PER INIZIARE' : finished ? 'LE CARTE HANNO PARLATO' : betting.phase === 'declaration' ? 'SCEGLI MINIMA O MASSIMA' : betting.phase === 'betting' ? 'È IL MOMENTO DI PUNTARE' : 'UNA CARTA ALLA VOLTA';
  $('pot-amount').textContent = chips(betting.pot);
  $('pot-label').textContent = finished ? 'Piatto assegnato' : 'Piatto della mano';
  $('hand-number').textContent = `Mano ${Math.max(1,state.hand_number)}`;
- $('board-cards').replaceChildren(...Array.from({length:3}, (_,i) => card(state.board[i])));
+ $('board-cards').replaceChildren(...Array.from({length:4}, (_,i) => card(state.board[i])));
  $('hand-cards').replaceChildren(...(me.hand?.length ? me.hand : waiting ? [null,null,null] : []).map(c => card(c, c && state.board.some(b => b.value === c.value))));
  $('my-total').textContent = waiting || me.total === null ? '—' : me.total;
  $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : !me.in_hand ? 'Sei spettatore: non avevi fiches per questa mano.' : me.folded ? 'Hai passato: le tue fiches nel piatto restano in gioco, ma non puoi vincerlo.' : 'Totale = somma delle sole carte non scartate nella tua mano.';
- $('table-message').textContent = waiting ? (funded < 3 ? 'Servono almeno 3 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la mossa.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : 'Puntate chiuse. La prossima carta si scopre automaticamente.';
+ $('table-message').textContent = waiting ? (funded < 3 ? 'Servono almeno 3 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'declaration' ? (betting.can_declare ? 'Dichiara: minima o massima.' : 'Aspettiamo le dichiarazioni dei giocatori in gioco.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la mossa.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : 'Puntate chiuse. La prossima carta si scopre automaticamente.';
  const action = $('game-action');
  action.hidden = !me.host || (!waiting && !finished);
  action.disabled = busy || (waiting && funded < 3);
- action.textContent = waiting ? 'Distribuisci · quota 10' : finished ? 'Un’altra mano' : `Scopri la ${['prima','seconda','terza'][state.revealed]} carta`;
+ action.textContent = waiting ? 'Distribuisci · quota 10' : finished ? 'Un’altra mano' : `Scopri la ${['prima','seconda','terza','quarta'][state.revealed]} carta`;
  $('leave-button').hidden = !waiting;
  $('players-list').replaceChildren(...state.players.map(p => {
   const row = node('div',`player-row${p.id === betting.actor ? ' is-actor' : ''}${p.folded ? ' is-folded' : ''}`);
@@ -107,6 +107,8 @@ function render(state) {
   if (p.id === betting.dealer) { const dealer = node('span','dealer-label','D'); dealer.title = 'Mazziere'; label.append(dealer); }
   const status = waiting ? (p.chips === 0 ? 'SENZA FICHES' : p.host ? 'CAPOTAVOLO' : 'AL TAVOLO') : !p.in_hand ? 'SPETTATORE' : p.folded ? 'HA PASSATO' : p.all_in ? 'ALL-IN' : p.id === betting.actor ? 'STA PUNTANDO' : `${p.count} carte · ${chips(p.round_bet)} nel giro`;
   label.append(node('small','',status));
+  const declaration = betting.declarations?.[p.id];
+  if (declaration) label.append(node('small','',declaration === 'min' ? 'MINIMA' : 'MASSIMA'));
   const choice = betting.player_actions?.[p.id];
   if (!waiting && choice) {
    const names = {check:'Check',call:'Chiama',raise:'Punta / rilancia',fold:'Passa',all_in:'All-in'};
@@ -128,11 +130,13 @@ function render(state) {
 function renderBetting(state, me) {
  const betting = state.betting;
  $('my-chips').textContent = chips(me.chips); $('my-committed').textContent = chips(me.committed); $('my-call').textContent = state.status === 'playing' && me.in_hand && !me.folded ? chips(Math.min(me.chips,betting.to_call)) : '0';
+ $('declaration-controls').hidden = !betting.can_declare;
+ $('declare-min').disabled = $('declare-max').disabled = busy;
  $('betting-controls').hidden = !betting.my_turn;
- $('betting-wait').hidden = state.status !== 'playing' || betting.my_turn;
+ $('betting-wait').hidden = state.status !== 'playing' || betting.my_turn || betting.can_declare;
  const actor = state.players.find(p => p.id === betting.actor);
- $('betting-wait').textContent = me.folded ? 'Hai passato. Puoi seguire il resto della mano.' : !me.in_hand ? 'Segui la mano da spettatore.' : me.all_in ? 'Sei all-in. Resti in gioco per i piatti a cui hai contribuito.' : betting.phase === 'reveal' ? 'Giro concluso. Attendiamo la prossima carta.' : `Turno di ${actor?.name || 'un giocatore'}.`;
- $('betting-round-label').textContent = `Giro ${state.revealed + 1} di 3`;
+ $('betting-wait').textContent = me.folded ? 'Hai passato. Puoi seguire il resto della mano.' : !me.in_hand ? 'Segui la mano da spettatore.' : betting.phase === 'declaration' ? 'Aspettiamo le dichiarazioni dei giocatori ancora in gioco.' : me.all_in ? 'Sei all-in. Resti in gioco per i piatti a cui hai contribuito.' : betting.phase === 'reveal' ? 'Giro concluso. Attendiamo la prossima carta.' : `Turno di ${actor?.name || 'un giocatore'}.`;
+ $('betting-round-label').textContent = state.revealed === 4 ? 'Puntata finale · minima / massima' : `Giro ${state.revealed + 1} di 5`;
  const due = Math.min(me.chips,betting.to_call);
  $('betting-hint').textContent = betting.to_call ? `Per restare devi aggiungere ${chips(due)} fiches${due === me.chips ? ' (all-in)' : ''}.` : 'Puoi fare check o aprire una puntata.';
  $('check-call').textContent = betting.to_call ? `Chiama ${chips(due)}${due === me.chips ? ' · all-in' : ''}` : 'Check';
@@ -166,7 +170,7 @@ function renderResults(state) {
   results.append(block);
  });
  if (state.betting.refunds.length) { const refunds = node('div','result-line'); refunds.textContent = 'Restituite le fiches non chiamate: ' + state.betting.refunds.map(r => `${state.players.find(p => p.id === r.player_id)?.name} +${chips(r.amount)}`).join(' / '); results.append(refunds); }
- if (state.revealed === 3) {
+ if (state.revealed === 4) {
   const details = node('details','result-line'); details.append(node('summary','','Mostra le mani allo showdown'));
   state.players.filter(p => p.in_hand && !p.folded && p.hand).forEach(p => {
    const group = node('div'); group.append(node('strong','',`${p.name} · totale ${p.total}`));
@@ -175,6 +179,15 @@ function renderResults(state) {
   results.append(details);
  }
 }
+async function sendDeclaration(choice) {
+ if (busy || !current?.betting.can_declare) return;
+ busy = true; renderBetting(current,current.players.find(p => p.id === current.me));
+ try { await api(`/${roomCode}/declare`,{choice}); await poll(); }
+ catch(error) { notify(error.message); await poll(); }
+ finally { busy = false; renderedState = ''; if(current) render(current); }
+}
+$('declare-min').addEventListener('click', () => sendDeclaration('min'));
+$('declare-max').addEventListener('click', () => sendDeclaration('max'));
 async function sendBet(action, amount = null) {
  if (busy || !current?.betting.my_turn) return;
  const revision = current.revision;

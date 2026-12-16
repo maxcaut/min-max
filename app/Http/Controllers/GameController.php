@@ -123,7 +123,7 @@ class GameController extends Controller
             $seated = $room->players()->orderBy('id')->get();
             $visible = array_slice($room->board ?? [], 0, $room->revealed);
             $values = array_column($visible, 'value');
-            $showdown = $room->status === 'finished' && $room->revealed === 3;
+            $showdown = $room->status === 'finished' && $room->revealed === 4;
             $players = $seated->map(function ($p) use ($room, $me, $game, $values, $showdown) {
                 $hand = $p->hand ?? [];
                 $remaining = array_filter($hand, fn ($c) => ! in_array($c['value'], $values, true));
@@ -190,6 +190,21 @@ class GameController extends Controller
             }
             abort_unless($room->revision === (int) $data['expected_revision'], 409, 'Il tavolo è cambiato. Controlla la puntata e riprova.');
             $game->bet($room, $me, $data['action'], isset($data['amount']) ? (int) $data['amount'] : null);
+            $room->revision++;
+            $room->save();
+
+            return ['ok' => true];
+        });
+    }
+
+    public function declare(Request $request, string $code, BettingGame $game)
+    {
+        $data = $request->validate(['choice' => 'required|in:min,max']);
+
+        return DB::transaction(function () use ($request, $code, $data, $game) {
+            $room = Room::where('code', $code)->lockForUpdate()->firstOrFail();
+            $me = $this->member($request, $room);
+            $game->declare($room, $me, $data['choice']);
             $room->revision++;
             $room->save();
 

@@ -225,3 +225,6 @@
 @media(prefers-reduced-motion:reduce){.matchmaking-symbol{animation:none}}
 
 #match-title:focus{outline:none}
+
+.in-room .table-cards{gap:clamp(5px,1.5vw,16px)}
+.in-room .table-cards>.playing-card{width:clamp(55px,16vw,100px);height:clamp(88px,25vw,150px)}
