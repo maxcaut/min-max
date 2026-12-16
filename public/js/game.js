@@ -40,7 +40,6 @@ function card(data, discarded = false) {
 const chips = value => new Intl.NumberFormat('it-IT').format(value);
 let bettingInputKey = '';
 let clockOffset = 0;
-let visibleActor = null;
 const seenTimeoutEvents = new Set();
 function notifyTimeouts(state) {
  const messages = [];
@@ -117,12 +116,10 @@ function render(state) {
   row.append(label);
   const balance = node('div','player-chips',chips(p.chips)); balance.append(node('small','','fiches')); row.append(balance); return row;
  }));
- if (visibleActor !== betting.actor) {
-  visibleActor = betting.actor;
-  const list = $('players-list'), actorRow = list.querySelector('.is-actor');
-  if (actorRow && list.scrollWidth > list.clientWidth) {
-   list.scrollLeft += actorRow.getBoundingClientRect().left - list.getBoundingClientRect().left;
-  }
+ const list = $('players-list'), actorRow = list.querySelector('.is-actor');
+ if (actorRow && list.scrollWidth > list.clientWidth) {
+  const listBounds = list.getBoundingClientRect(), actorBounds = actorRow.getBoundingClientRect();
+  list.scrollLeft += actorBounds.left + actorBounds.width / 2 - listBounds.left - list.clientLeft - list.clientWidth / 2;
  }
  renderBetting(state,me);
  renderResults(state);
