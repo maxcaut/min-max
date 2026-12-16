@@ -6,7 +6,7 @@ services:
     healthCheckPath: /up
     envVars:
       - key: APP_NAME
-        value: Min-Max
+        value: Scarta e Vinci M&m
       - key: APP_KEY
         sync: false
       - key: APP_URL

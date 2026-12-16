@@ -192,6 +192,6 @@ $('game-action').addEventListener('click', async () => {
 $('leave-button').addEventListener('click', async () => { if(busy) return; busy=true; try { await api(`/${roomCode}/leave`,{}); location.assign('/'); } catch(error) { notify(error.message); } finally { busy=false; } });
 async function copy(text) { try { await navigator.clipboard.writeText(text); notify('Copiato! Condividilo con i tuoi amici.'); } catch { notify('Codice stanza: ' + roomCode); } }
 $('copy-code').addEventListener('click', () => copy(roomCode));
-$('share-room').addEventListener('click', async () => { const url=location.origin+'/stanza/'+roomCode; if(navigator.share) { try { await navigator.share({title:'Una mano a Min-Max?',text:`Entra nella mia stanza con il codice ${roomCode}`,url}); } catch(error) { if(error.name!=='AbortError') await copy(url); } } else await copy(url); });
+$('share-room').addEventListener('click', async () => { const url=location.origin+'/stanza/'+roomCode; if(navigator.share) { try { await navigator.share({title:'Una mano a Scarta e Vinci M&m?',text:`Entra nella mia stanza con il codice ${roomCode}`,url}); } catch(error) { if(error.name!=='AbortError') await copy(url); } } else await copy(url); });
 document.addEventListener('visibilitychange', () => { if(!document.hidden && roomCode && current) poll(); });
 if(roomCode) { document.body.classList.add('in-room'); $('home').hidden=true; $('room').hidden=false; poll(true); }

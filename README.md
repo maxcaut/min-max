@@ -1,4 +1,4 @@
-# Min-Max
+# Scarta e Vinci M&m
 
 Gioco multiplayer di carte napoletane con puntate in fiches virtuali, in Laravel 12, Blade, CSS e JavaScript. Interfaccia italiana responsive, senza registrazione e senza dipendenze frontend da compilare.
 

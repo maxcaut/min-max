@@ -179,3 +179,7 @@
  .in-room[data-connection="online"] .room-status::before{background:#7a956b}
  .in-room[data-connection="offline"] .room-status::before{background:#b34432}
 }
+
+/* Game name fits the header on small screens. */
+.brand-name{line-height:1.15}
+@media(max-width:640px){.site-header .brand{font-size:19px;letter-spacing:-.7px;min-width:0}.brand-name{max-width:145px}.brand-mark{flex-shrink:0}footer{flex-wrap:wrap}.footer-brand{font-size:20px}}
