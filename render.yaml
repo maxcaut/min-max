@@ -11,10 +11,10 @@ services:
         sync: false
       - key: APP_URL
         sync: false
-      - key: DB_URL
-        sync: false
-      - key: DB_SSLMODE
-        value: require
+      - key: DB_CONNECTION
+        value: sqlite
+      - key: DB_DATABASE
+        value: /var/www/html/storage/app/min-max.sqlite
       - key: SESSION_SECURE_COOKIE
         value: "true"
       - key: SESSION_SAME_SITE

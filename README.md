@@ -63,7 +63,7 @@ Le mani altrui e le carte centrali ancora coperte non vengono inviate al client.
 Sono inclusi `Dockerfile`, `render.yaml` e configurazione Apache. Non occorre eseguire npm. Non è stato eseguito alcun deploy da questo workspace.
 
 1. Carica il progetto in un repository Git.
-2. Crea un database PostgreSQL esterno e copia la sua connection string. Puoi utilizzare il servizio che preferisci; verifica disponibilità e limiti del suo piano gratuito.
+2. Non occorre creare un database esterno: questa versione usa un file SQLite nel container.
 3. In Render crea un **Blueprint** collegato al repository, oppure un **Web Service** con runtime Docker, piano Free e health check `/up`.
 4. Imposta queste variabili:
 
@@ -71,14 +71,17 @@ Sono inclusi `Dockerfile`, `render.yaml` e configurazione Apache. Non occorre es
 | --- | --- |
 | `APP_KEY` | Genera una volta con `php artisan key:generate --show` e conserva il valore. |
 | `APP_URL` | URL HTTPS assegnato da Render, senza slash finale. |
-| `DB_URL` | Connection string PostgreSQL completa, comprese credenziali e database. |
-| `DB_CONNECTION` | `pgsql` (già impostato nel Dockerfile). |
-| `DB_SSLMODE` | `require` (già impostato nel Blueprint). |
+| `DB_CONNECTION` | `sqlite` (già impostato nel Dockerfile e nel Blueprint). |
+| `DB_DATABASE` | `/var/www/html/storage/app/min-max.sqlite` (già impostato nel Blueprint; è il percorso predefinito dell'entrypoint). |
 | `SESSION_SECURE_COOKIE` | `true` (già impostato nel Blueprint). |
 
-Il container ascolta sulla variabile `PORT` fornita da Render. All'avvio verifica le variabili obbligatorie, compila la configurazione e le viste, applica le migrazioni e avvia Apache. Se usi un Web Service manuale, inserisci anche le variabili elencate come già impostate nel Blueprint.
+Il container ascolta sulla variabile `PORT` fornita da Render. All'avvio crea il file SQLite se non esiste, imposta i permessi di scrittura per Apache, compila la configurazione e le viste, applica le migrazioni e avvia Apache. Un file esistente non viene svuotato. Se usi un Web Service manuale, inserisci anche le variabili elencate come già impostate nel Blueprint.
 
-**Non usare SQLite su Render Free:** il filesystem è effimero e i dati locali si perdono a ogni riavvio, redeploy o sospensione. Render sospende un servizio Free dopo 15 minuti senza traffico; il primo accesso successivo può richiedere circa un minuto. Documentazione: https://render.com/docs/free. Il PostgreSQL esterno conserva stanze e mani; la stessa `APP_KEY` mantiene leggibili le sessioni cookie attraverso i deploy. Cambiarla disconnette i giocatori.
+**Aggiornamento di un servizio già configurato:** in Render → Environment cambia `DB_CONNECTION` da `pgsql` a `sqlite`, imposta `DB_DATABASE` al percorso indicato e rimuovi `DB_URL` e `DB_SSLMODE`. Le variabili già salvate su Render prevalgono sui valori del Dockerfile: caricare il nuovo codice da solo non cambia `DB_CONNECTION`. Se presente, un vecchio `DB_URL` viene comunque ignorato quando il driver scelto è SQLite. Il file locale `render-variables.env` è aggiornato per l'importazione; completa `APP_URL` e conserva l'eventuale `APP_KEY` già impostata su Render.
+
+**Persistenza su Render Free:** SQLite è una scelta temporanea per provare il gioco. Il filesystem è effimero: stanze, partite e fiches si perdono quando il container riparte, viene aggiornato o sospeso. Documentazione: https://render.com/docs/free. In locale il file rimane disponibile tra gli avvii. SQLite usa WAL, attesa dei blocchi di 5 secondi e transazioni `IMMEDIATE` per serializzare gli accessi simultanei e proteggere posti e puntate.
+
+Per passare successivamente a PostgreSQL, imposta `DB_CONNECTION=pgsql` e `DB_URL` con una connection string reale; imposta `DB_SSLMODE` secondo il provider e rimuovi `DB_DATABASE` di SQLite. Il driver PostgreSQL è già presente nell'immagine Docker. Questo cambio crea le tabelle nel nuovo database ma non trasferisce automaticamente i dati del file SQLite.
 
 Le stanze occupate restano archiviate nel database: non è prevista una scadenza automatica. Questa versione non include account, chat, puntate in denaro, ricariche di fiches o classifiche persistenti.
 
@@ -91,7 +94,7 @@ node --check public/js/game.js
 
 I test coprono lobby, limite di otto giocatori, carte riservate e senza duplicati, scarti, punteggi, Bingo e pareggi. Le puntate sono verificate per turni, importi invalidi, richieste duplicate o fuori sequenza, quote iniziali, tutti i tre giri, saldo persistente, fold, restituzioni, all-in, piatti separati, Bingo limitato ai piatti pertinenti, riapertura dei rilanci, fiches dispari e spettatori. Sono incluse 24 simulazioni con otto giocatori che controllano la conservazione delle fiches dopo ogni azione.
 
-La versione precedente alle puntate è stata verificata anche nel browser a 390 px e 1440 px. La prova browser aggiuntiva per questa modifica non è stata eseguita perché l'autorizzazione è stata rifiutata. I test automatizzati usano SQLite in memoria; Docker non è installato in questo ambiente, quindi il container PostgreSQL va verificato su Render.
+La versione precedente alle puntate è stata verificata anche nel browser a 390 px e 1440 px. La prova browser aggiuntiva per le puntate non è stata eseguita perché l'autorizzazione è stata rifiutata. I test automatizzati usano SQLite in memoria; il cambio di configurazione a SQLite è verificato anche con un file e processi separati. Docker non è installato in questo ambiente, quindi la build del container va verificata su Render.
 
 ## File principali
 

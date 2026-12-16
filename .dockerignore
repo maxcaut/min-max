@@ -10,3 +10,6 @@ storage/framework/sessions/*
 storage/framework/views/*
 bootstrap/cache/*.php
 database/*.sqlite*
+storage/app/*.sqlite*
+render-variables.csv
+render-variables.env

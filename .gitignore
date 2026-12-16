@@ -22,3 +22,6 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+/render-variables.csv
+/render-variables.env
+/storage/app/*.sqlite*
