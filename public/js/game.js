@@ -29,7 +29,7 @@ function node(tag, className, text) { const element = document.createElement(tag
 function card(data, discarded = false) {
  const element = node('div', 'playing-card' + (!data ? ' back' : discarded ? ' discarded' : ''));
  if (!data) { element.setAttribute('aria-label', 'Carta coperta'); const mark = node('span', '', 'min'); mark.append(document.createElement('br'), document.createTextNode('max')); element.append(mark); return element; }
- const rank = ({11:'A',10:'R',9:'C',8:'F'})[data.value] || String(data.value);
+ const rank = ({11:'A',10:'R 10',9:'C 9',8:'F 8'})[data.value] || String(data.value);
  element.setAttribute('aria-label', `${({11:'Asso',10:'Re',9:'Cavallo',8:'Fante'})[data.value] || data.value} di ${data.suit}, valore ${data.value}${discarded ? ', scartata' : ''}`);
  element.append(node('span', 'card-corner', rank), node('span','card-corner corner-bottom',rank));
  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.classList.add('suit-large'); svg.setAttribute('aria-hidden','true'); const use = document.createElementNS('http://www.w3.org/2000/svg','use'); use.setAttribute('href', '#' + data.suit); svg.append(use); element.append(svg, node('span','suit-name',data.suit.toUpperCase()));
