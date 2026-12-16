@@ -39,6 +39,7 @@ function card(data, discarded = false) {
 const chips = value => new Intl.NumberFormat('it-IT').format(value);
 let bettingInputKey = '';
 let clockOffset = 0;
+let visibleActor = null;
 const seenTimeoutEvents = new Set();
 function notifyTimeouts(state) {
  const messages = [];
@@ -56,7 +57,7 @@ function notifyTimeouts(state) {
 function updateTurnTimer() {
  const deadline = current?.betting.turn_deadline;
  $('turn-timer').hidden = !deadline || current.status !== 'playing';
- if (deadline) $('turn-timer').textContent = `Tempo per la mossa: ${Math.max(0, Math.ceil(deadline - (Date.now() / 1000 + clockOffset)))} s · poi passa automaticamente`;
+ if (deadline) $('turn-timer').textContent = `⏱ ${Math.max(0, Math.ceil(deadline - (Date.now() / 1000 + clockOffset)))} s per la mossa`;
 }
 setInterval(updateTurnTimer, 250);
 function render(state) {
@@ -66,6 +67,8 @@ function render(state) {
  notifyTimeouts(state);
  clockOffset = state.betting.server_time - Date.now() / 1000;
  updateTurnTimer();
+ document.body.classList.add('in-room');
+ $('room').dataset.status = state.status;
  $('home').hidden = true; $('room').hidden = false;
  $('invite-code').textContent = state.code; $('player-count').textContent = `${state.players.length} / 8`;
  const me = state.players.find(p => p.id === state.me);
@@ -81,7 +84,7 @@ function render(state) {
  $('hand-cards').replaceChildren(...(me.hand?.length ? me.hand : waiting ? [null,null,null] : []).map(c => card(c, c && state.board.some(b => b.value === c.value))));
  $('my-total').textContent = waiting || me.total === null ? '—' : me.total;
  $('hand-note').textContent = waiting ? 'Le carte arriveranno quando la partita inizierà.' : !me.in_hand ? 'Sei spettatore: non avevi fiches per questa mano.' : me.folded ? 'Hai passato: le tue fiches nel piatto restano in gioco, ma non puoi vincerlo.' : 'Totale = carte scoperte a terra + carte non scartate nella tua mano.';
- $('table-message').textContent = waiting ? (funded < 2 ? 'Servono almeno 2 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la tua puntata sotto la mano.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : 'Puntate chiuse. La prossima carta si scopre automaticamente.';
+ $('table-message').textContent = waiting ? (funded < 2 ? 'Servono almeno 2 giocatori con fiches per iniziare.' : me.host ? 'La compagnia è pronta? Quota di 10 fiches a testa.' : 'Aspettiamo che il capotavolo distribuisca le carte.') : finished ? (betting.uncontested ? 'Tutti hanno passato. Il piatto va a chi è rimasto.' : 'Mano conclusa. Le fiches sono state assegnate.') : betting.phase === 'betting' ? (betting.my_turn ? 'Tocca a te: scegli la mossa.' : `Aspettiamo la puntata di ${actor?.name || 'un giocatore'}.`) : 'Puntate chiuse. La prossima carta si scopre automaticamente.';
  const action = $('game-action');
  action.hidden = !me.host || (!waiting && !finished);
  action.disabled = busy || (waiting && funded < 2);
@@ -97,11 +100,18 @@ function render(state) {
   const choice = betting.player_actions?.[p.id];
   if (!waiting && choice) {
    const names = {check:'Check',call:'Chiama',raise:'Punta / rilancia',fold:'Passa',all_in:'All-in'};
-   label.append(node('small','',`Ultima scelta: ${names[choice.action]}${choice.amount ? ' · ' + chips(choice.amount) + ' fiches' : ''}`));
+   label.append(node('small','last-choice',`Ultima scelta: ${names[choice.action]}${choice.amount ? ' · ' + chips(choice.amount) + ' fiches' : ''}`));
   }
   row.append(label);
   const balance = node('div','player-chips',chips(p.chips)); balance.append(node('small','','fiches')); row.append(balance); return row;
  }));
+ if (visibleActor !== betting.actor) {
+  visibleActor = betting.actor;
+  const list = $('players-list'), actorRow = list.querySelector('.is-actor');
+  if (actorRow && list.scrollWidth > list.clientWidth) {
+   list.scrollLeft += actorRow.getBoundingClientRect().left - list.getBoundingClientRect().left;
+  }
+ }
  renderBetting(state,me);
  renderResults(state);
 }
@@ -169,8 +179,8 @@ $('all-in-button').addEventListener('click', () => sendBet('all_in'));
 $('raise-form').addEventListener('submit', event => { event.preventDefault(); sendBet('raise',Number($('raise-amount').value)); });
 async function poll(initial = false) {
  clearTimeout(pollTimer); if (!roomCode) return;
- try { const state = await api('/' + roomCode); render(state); $('connection-status').textContent = 'Tavolo sincronizzato'; }
- catch(error) { if (initial && error.status === 404) { openName('join', roomCode); return; } $('connection-status').textContent = 'Connessione interrotta · riprovo…'; if (initial) notify(error.message); }
+ try { const state = await api('/' + roomCode); render(state); $('connection-status').textContent = 'Tavolo sincronizzato'; document.body.dataset.connection = 'online'; }
+ catch(error) { if (initial && error.status === 404) { openName('join', roomCode); return; } $('connection-status').textContent = 'Connessione interrotta · riprovo…'; document.body.dataset.connection = 'offline'; if (initial) notify(error.message); }
  pollTimer = setTimeout(() => poll(), document.hidden ? 12000 : 2500);
 }
 $('game-action').addEventListener('click', async () => {
@@ -184,4 +194,4 @@ async function copy(text) { try { await navigator.clipboard.writeText(text); not
 $('copy-code').addEventListener('click', () => copy(roomCode));
 $('share-room').addEventListener('click', async () => { const url=location.origin+'/stanza/'+roomCode; if(navigator.share) { try { await navigator.share({title:'Una mano a Min-Max?',text:`Entra nella mia stanza con il codice ${roomCode}`,url}); } catch(error) { if(error.name!=='AbortError') await copy(url); } } else await copy(url); });
 document.addEventListener('visibilitychange', () => { if(!document.hidden && roomCode && current) poll(); });
-if(roomCode) { $('home').hidden=true; $('room').hidden=false; poll(true); }
+if(roomCode) { document.body.classList.add('in-room'); $('home').hidden=true; $('room').hidden=false; poll(true); }
