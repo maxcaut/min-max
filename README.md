@@ -50,7 +50,7 @@ Le stanze si aggiornano ogni 2,5 secondi, senza WebSocket o processi worker. Con
 
 ## Regole concordate
 
-Mazzo da 40 carte. Asso = 11; 2–7 = valore nominale; Fante = 8; Cavallo = 9; Re = 10. Ogni giocatore riceve 3 carte; altre 3 sono poste coperte al centro. Ad ogni scoperta vengono scartate **tutte** le carte in mano con lo stesso valore, indipendentemente dal seme.
+Mazzo da 40 carte. Asso = 11; 2–7 = valore nominale; Fante = 8; Cavallo = 9; Re = 10. Ogni giocatore riceve 3 carte; altre 4 sono poste coperte al centro. Se una carta centrale appena scoperta ha lo stesso valore di una già scoperta sul tavolo, viene scartata e sostituita con una carta del mazzo residuo. Il controllo si ripete fino a ottenere un valore diverso da tutti quelli già scoperti, indipendentemente dal seme. Le sostituzioni non aggiungono giri di puntate: sul tavolo restano quattro carte scoperte con valori diversi. Ad ogni scoperta vengono scartate **tutte** le carte in mano con lo stesso valore, indipendentemente dal seme.
 
 Totale = somma delle carte centrali scoperte + somma delle carte rimaste in mano.
 

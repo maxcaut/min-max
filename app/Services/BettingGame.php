@@ -39,6 +39,9 @@ class BettingGame
             $ante = $inHand ? min(self::ANTE, $player->chips) : 0;
             $player->fill(['chips' => $player->chips - $ante, 'committed' => $ante, 'round_bet' => 0, 'folded' => false, 'in_hand' => $inHand, 'hand' => $inHand ? array_splice($deck, 0, 3) : null])->save();
         }
+        $state = $room->betting;
+        $state['deck'] = $deck;
+        $room->betting = $state;
         DB::table('hand_history')->insert([
             'room_id' => $room->id, 'number' => $room->hand_number, 'started_at' => now(),
         ]);
@@ -202,8 +205,36 @@ class BettingGame
         abort_unless($room->status === 'playing', 409, 'Non ci sono carte da scoprire.');
         abort_unless(($room->betting['phase'] ?? '') === 'reveal', 409, 'Prima bisogna completare il giro di puntate.');
         abort_unless($expected === $room->revealed, 409, 'Il tavolo è cambiato. Riprova.');
-        $room->revealed++;
         $players = $room->players()->orderBy('id')->get();
+        $board = $room->board;
+        $values = array_column(array_slice($board, 0, $room->revealed), 'value');
+        $state = $room->betting;
+        // Recover the remaining cards for hands started before the deck was persisted.
+        if (! isset($state['deck'])) {
+            $used = $board;
+            foreach ($players as $player) {
+                $used = array_merge($used, $player->hand ?? []);
+            }
+            $state['deck'] = [];
+            foreach (['denari', 'coppe', 'spade', 'bastoni'] as $suit) {
+                foreach (range(2, 11) as $value) {
+                    $card = ['value' => $value, 'suit' => $suit];
+                    if (! in_array($card, $used)) {
+                        $state['deck'][] = $card;
+                    }
+                }
+            }
+            shuffle($state['deck']);
+        }
+        while (in_array($board[$room->revealed]['value'], $values, true)) {
+            $state['discards'][] = $board[$room->revealed];
+            $replacement = array_shift($state['deck']);
+            abort_if($replacement === null, 409, 'Non ci sono più carte disponibili nel mazzo.');
+            $board[$room->revealed] = $replacement;
+        }
+        $room->board = $board;
+        $room->betting = $state;
+        $room->revealed++;
         if ($room->revealed === 4) {
             $state = $room->betting;
             $state['phase'] = 'declaration';

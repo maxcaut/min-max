@@ -48,7 +48,7 @@ class BettingTest extends TestCase
 
     private function knownCards(bool $bingo = false): void
     {
-        $this->room->update(['board' => array_map($this->card(...), [2, 3, 4, 2])]);
+        $this->room->update(['board' => array_map($this->card(...), [2, 3, 4, 8])]);
         $values = [$bingo ? [2, 3, 4] : [5, 6, 7], [8, 9, 10], [11, 5, 6]];
         foreach ($this->players as $i => $player) {
             if ($player->fresh()->in_hand) {
