@@ -1,78 +1,128 @@
 <?php
+
 namespace Tests\Feature;
-use App\Models\{Room,Player};
+
+use App\Models\Player;
+use App\Models\Room;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
-class GameTest extends TestCase {
- use RefreshDatabase;
- private function setupRoom(int $count=2): array {
-  $room=Room::create(['code'=>'ABC123']);
-  $players=[];for($i=0;$i<$count;$i++) $players[]=$room->players()->create(['name'=>'Giocatore '.$i,'token'=>str_repeat((string)$i,64),'is_host'=>$i===0]);
-  return [$room,$players];
- }
- private function login(Room $room,Player $player): static { return $this->withSession(['player_'.$room->code=>$player->token]); }
- public function test_landing_and_room_creation():void {
-  $this->get('/')->assertOk()->assertSee('Raduna la compagnia.');
-  $response=$this->postJson('/api/rooms',['name'=>'Marco'])->assertCreated();
-  $code=$response->json('code');$this->assertMatchesRegularExpression('/^[A-Z0-9]{6}$/',$code);
-  $this->getJson('/api/rooms/'.$code)->assertOk()->assertJsonPath('players.0.name','Marco');
- }
- public function test_room_has_eight_seats_and_no_ninth():void {
-  [$room]=$this->setupRoom(7);
-  $this->postJson('/api/rooms/ABC123/join',['name'=>'Ottavo'])->assertOk();
-  $this->flushSession();
-  $this->postJson('/api/rooms/ABC123/join',['name'=>'Nono'])->assertStatus(409);
-  $this->assertSame(8,$room->players()->count());
- }
- public function test_start_deals_unique_cards_and_hides_other_hands():void {
-  [$room,$p]=$this->setupRoom(8);$this->login($room,$p[0]);
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'start'])->assertOk();
-  $state=$this->getJson('/api/rooms/ABC123')->assertOk()->assertJsonPath('board',[])->assertJsonPath('players.1.hand',null)->assertJsonPath('players.1.total',null);
-  $this->assertCount(3,$state->json('players.0.hand'));
-  $cards=$room->fresh()->board; foreach($room->players as $player) $cards=array_merge($cards,$player->hand);
-  $this->assertCount(27,$cards);$this->assertCount(27,array_unique(array_map(fn($c)=>$c['suit'].$c['value'],$cards)));
- }
- public function test_host_only_and_two_players_required():void {
-  [$room,$p]=$this->setupRoom(1);$this->login($room,$p[0]);
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'start'])->assertStatus(422);
-  $guest=$room->players()->create(['name'=>'Guest','token'=>'guest']);$this->login($room,$guest);
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'start'])->assertForbidden();
- }
- public function test_nonmembers_cannot_read_the_room():void {
-  $this->setupRoom();$this->getJson('/api/rooms/ABC123')->assertNotFound();
- }
- public function test_reveal_discards_every_matching_card_and_detects_bingo():void {
-  [$room,$p]=$this->setupRoom();
-  $card=fn($v,$s='denari')=>['value'=>$v,'suit'=>$s];
-  $room->update(['status'=>'playing','board'=>[$card(2),$card(2,'coppe'),$card(11)],'revealed'=>0]);
-  $p[0]->update(['hand'=>[$card(2,'spade'),$card(2,'bastoni'),$card(11,'spade')]]);
-  $p[1]->update(['hand'=>[$card(3),$card(4),$card(10)]]);
-  $this->login($room,$p[0]);
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'reveal','expected_revealed'=>0])->assertOk();
-  $this->getJson('/api/rooms/ABC123')->assertJsonPath('players.0.count',1)->assertJsonPath('players.0.total',13)->assertJsonCount(1,'board');
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'reveal','expected_revealed'=>0])->assertStatus(409);
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'reveal','expected_revealed'=>1])->assertOk();
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'reveal','expected_revealed'=>2])->assertOk();
-  $this->getJson('/api/rooms/ABC123')->assertJsonPath('status','finished')->assertJsonPath('players.0.total',15)->assertJsonPath('players.1.total',32)->assertJsonPath('winners.bingo.0',$p[0]->id)->assertJsonCount(3,'players.1.hand');
-  $this->postJson('/api/rooms/ABC123/action',['action'=>'reset'])->assertOk();
-  $this->getJson('/api/rooms/ABC123')->assertJsonPath('status','waiting')->assertJsonPath('board',[])->assertJsonPath('players.0.hand',[]);
- }
- public function test_bingo_requires_matching_multiplicities_and_ties_are_shared():void {
-  [$room,$p]=$this->setupRoom();$card=fn($v)=>['value'=>$v,'suit'=>'coppe'];
-  $room->update(['status'=>'finished','revealed'=>3,'board'=>[$card(2),$card(2),$card(3)]]);
-  foreach($p as $player) $player->update(['hand'=>[$card(2),$card(3),$card(3)]]);
-  $this->login($room,$p[0]);
-  $this->getJson('/api/rooms/ABC123')->assertJsonPath('winners.bingo',[])->assertJsonCount(2,'winners.min')->assertJsonCount(2,'winners.max');
- }
- public function test_joining_started_game_is_rejected():void {
-  [$room]=$this->setupRoom();$room->update(['status'=>'playing']);
-  $this->postJson('/api/rooms/ABC123/join',['name'=>'Ritardatario'])->assertStatus(409);
- }
- public function test_host_can_leave_and_transfers_control():void {
-  [$room,$p]=$this->setupRoom();$this->login($room,$p[0]);
-  $this->postJson('/api/rooms/ABC123/leave')->assertOk();$this->assertTrue($p[1]->fresh()->is_host);
- }
- public function test_invalid_name_rejected():void {
-  $this->postJson('/api/rooms',['name'=>''])->assertUnprocessable();
- }
+
+class GameTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function setupRoom(int $count = 2): array
+    {
+        $room = Room::create(['code' => 'ABC123']);
+        $players = [];
+        for ($i = 0; $i < $count; $i++) {
+            $players[] = $room->players()->create(['name' => 'Giocatore '.$i, 'token' => str_repeat((string) $i, 64), 'is_host' => $i === 0]);
+        }
+
+        return [$room, $players];
+    }
+
+    private function login(Room $room, Player $player): static
+    {
+        return $this->withSession(['player_'.$room->code => $player->token]);
+    }
+
+    public function test_landing_and_room_creation(): void
+    {
+        $this->get('/')->assertOk()->assertSee('Raduna la compagnia.');
+        $response = $this->postJson('/api/rooms', ['name' => 'Marco'])->assertCreated();
+        $code = $response->json('code');
+        $this->assertMatchesRegularExpression('/^[A-Z0-9]{6}$/', $code);
+        $this->getJson('/api/rooms/'.$code)->assertOk()->assertJsonPath('players.0.name', 'Marco');
+    }
+
+    public function test_room_has_eight_seats_and_no_ninth(): void
+    {
+        [$room] = $this->setupRoom(7);
+        $this->postJson('/api/rooms/ABC123/join', ['name' => 'Ottavo'])->assertOk();
+        $this->flushSession();
+        $this->postJson('/api/rooms/ABC123/join', ['name' => 'Nono'])->assertStatus(409);
+        $this->assertSame(8, $room->players()->count());
+    }
+
+    public function test_start_deals_unique_cards_and_hides_other_hands(): void
+    {
+        [$room,$p] = $this->setupRoom(8);
+        $this->login($room, $p[0]);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertOk();
+        $state = $this->getJson('/api/rooms/ABC123')->assertOk()->assertJsonPath('board', [])->assertJsonPath('players.1.hand', null)->assertJsonPath('players.1.total', null);
+        $this->assertCount(3, $state->json('players.0.hand'));
+        $cards = $room->fresh()->board;
+        foreach ($room->players as $player) {
+            $cards = array_merge($cards, $player->hand);
+        }
+        $this->assertCount(27, $cards);
+        $this->assertCount(27, array_unique(array_map(fn ($c) => $c['suit'].$c['value'], $cards)));
+    }
+
+    public function test_host_only_and_two_players_required(): void
+    {
+        [$room,$p] = $this->setupRoom(1);
+        $this->login($room, $p[0]);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertStatus(422);
+        $guest = $room->players()->create(['name' => 'Guest', 'token' => 'guest']);
+        $this->login($room, $guest);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'start'])->assertForbidden();
+    }
+
+    public function test_nonmembers_cannot_read_the_room(): void
+    {
+        $this->setupRoom();
+        $this->getJson('/api/rooms/ABC123')->assertNotFound();
+    }
+
+    public function test_reveal_discards_every_matching_card_and_detects_bingo(): void
+    {
+        [$room,$p] = $this->setupRoom();
+        $card = fn ($v, $s = 'denari') => ['value' => $v, 'suit' => $s];
+        $room->update(['status' => 'playing', 'board' => [$card(2), $card(2, 'coppe'), $card(11)], 'revealed' => 0]);
+        $p[0]->update(['hand' => [$card(2, 'spade'), $card(2, 'bastoni'), $card(11, 'spade')]]);
+        $p[1]->update(['hand' => [$card(3), $card(4), $card(10)]]);
+        $this->login($room, $p[0]);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertOk();
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('players.0.count', 1)->assertJsonPath('players.0.total', 13)->assertJsonCount(1, 'board');
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 0])->assertStatus(409);
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 1])->assertOk();
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reveal', 'expected_revealed' => 2])->assertOk();
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'finished')->assertJsonPath('players.0.total', 15)->assertJsonPath('players.1.total', 32)->assertJsonPath('winners.bingo.0', $p[0]->id)->assertJsonCount(3, 'players.1.hand');
+        $this->postJson('/api/rooms/ABC123/action', ['action' => 'reset'])->assertOk();
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('status', 'waiting')->assertJsonPath('board', [])->assertJsonPath('players.0.hand', []);
+    }
+
+    public function test_bingo_requires_matching_multiplicities_and_ties_are_shared(): void
+    {
+        [$room,$p] = $this->setupRoom();
+        $card = fn ($v) => ['value' => $v, 'suit' => 'coppe'];
+        $room->update(['status' => 'finished', 'revealed' => 3, 'board' => [$card(2), $card(2), $card(3)]]);
+        foreach ($p as $player) {
+            $player->update(['hand' => [$card(2), $card(3), $card(3)]]);
+        }
+        $this->login($room, $p[0]);
+        $this->getJson('/api/rooms/ABC123')->assertJsonPath('winners.bingo', [])->assertJsonCount(2, 'winners.min')->assertJsonCount(2, 'winners.max');
+    }
+
+    public function test_joining_started_game_is_rejected(): void
+    {
+        [$room] = $this->setupRoom();
+        $room->update(['status' => 'playing']);
+        $this->postJson('/api/rooms/ABC123/join', ['name' => 'Ritardatario'])->assertStatus(409);
+    }
+
+    public function test_host_can_leave_and_transfers_control(): void
+    {
+        [$room,$p] = $this->setupRoom();
+        $this->login($room, $p[0]);
+        $this->postJson('/api/rooms/ABC123/leave')->assertOk();
+        $this->assertTrue($p[1]->fresh()->is_host);
+    }
+
+    public function test_invalid_name_rejected(): void
+    {
+        $this->postJson('/api/rooms',['name' => ''])->assertUnprocessable();
+    }
 }

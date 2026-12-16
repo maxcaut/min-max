@@ -1,6 +1,6 @@
 FROM php:8.5-apache
-RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev libonig-dev libzip-dev unzip \
-    && docker-php-ext-install pdo_pgsql mbstring zip \
+RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev libonig-dev libzip-dev libxml2-dev unzip \
+    && docker-php-ext-install pdo_pgsql mbstring zip dom \
     && a2enmod rewrite headers \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer

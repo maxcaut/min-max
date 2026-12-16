@@ -69,7 +69,7 @@ php artisan test
 node --check public/js/game.js
 ```
 
-I test coprono creazione, limite di otto giocatori, distribuzione senza carte duplicate, riservatezza, autorizzazioni, scarti multipli, valori dell'asso, Bingo con ripetizioni, pareggi, blocco delle doppie scoperte, nuova mano e trasferimento del capotavolo. I test automatizzati usano SQLite in memoria; il container PostgreSQL va verificato nell'ambiente Render.
+I test coprono creazione, limite di otto giocatori, distribuzione senza carte duplicate, riservatezza, autorizzazioni, scarti multipli, valori dell'asso, Bingo con ripetizioni, pareggi, blocco delle doppie scoperte, nuova mano e trasferimento del capotavolo. Sono stati verificati anche una partita completa con due sessioni browser separate, il riavvio di una mano e il layout a 390 px e 1440 px, senza errori JavaScript o scorrimento orizzontale. I test automatizzati usano SQLite in memoria; Docker non è installato in questo ambiente, quindi il container PostgreSQL va verificato su Render.
 
 ## File principali
 
